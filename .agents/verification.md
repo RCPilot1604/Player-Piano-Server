@@ -1,38 +1,74 @@
-# Verification plan
+# WebSocket playback verification
 
-## Frontend
+## Reproduce the build
 
-Run from `ui/` on the branch under test. Use the lockfile to install dependencies and make a browser build. The repository's Karma specs are lightweight component-creation checks. Add mock HTTP and Socket.IO coverage for the behaviors below when changing them.
+Use Node.js 22. From the server repository, run `npm --prefix server ci` and `npm --prefix ui ci`. The new backend has its own lockfile under `server/` so older tracked dependencies at the repository root are independent of the application.
 
-```sh
-npm ci
-npm run build
-npm test -- --watch=false --browsers=ChromeHeadless
-npm start
+```powershell
+npm --prefix server start
+npm --prefix ui start -- --host 0.0.0.0
+npm --prefix server test
+npm --prefix ui run build
+npm --prefix ui test -- --watch=false --browsers=ChromeHeadless
 ```
 
-Use a browser with narrow phone and desktop viewports, an isolated library with two categories and songs, and a local test backend or fixture server that matches this branch's contract. Use Chrome or Chromium for the headless suite.
+The browser defaults to HTTP port 3000 and Socket.IO port 1234 on the browser page's hostname. Use `PIANO_HTTP_PORT`, `PIANO_SOCKET_PORT`, `PIANO_BIND`, and `PIANO_UI_ORIGIN` on the server and the `piano-http-url` and `piano-socket-url` meta tags in the browser when the deployment differs. Use `PIANO_DB` and `PIANO_MIDI_DIR` for disposable bench data. The local service assumes a trusted network.
 
-| Check | Pass condition |
+From the firmware project directory, run `pio run -e esp32doit-devkit-v1 -e esp32doit-devkit-v1-websocket -e esp32doit-devkit-v1-websocket-trace`. The BLE environment pins Arduino-BLE-MIDI to `38393e1a095bc14aca4c889a1351d59a406d0527` and NimBLE-Arduino to 2.6.0. For Wi-Fi, define `PIANO_WIFI_SSID`, `PIANO_WIFI_PASSWORD`, `PIANO_SERVER_HOST`, and optionally `PIANO_SERVER_PORT` in the firmware worktree's ignored `Player Piano/include/Passwords.h`.
+
+Run the firmware buffer tests from the firmware project directory in a Visual Studio x64 Developer Command Prompt:
+
+```cmd
+cl /nologo /EHsc /std:c++17 /Iinclude /Fo"%TEMP%\piano-buffer.obj" /Fe"%TEMP%\piano-buffer.exe" test\web_playback_buffer.cpp
+"%TEMP%\piano-buffer.exe"
+```
+
+## Device protocol v1
+
+The device joins the default Socket.IO namespace. The server invites registration with `pianoIdentify {v}`. The device replies `deviceHello {v}` and the server responds `deviceWelcome {v}`. The server accepts one registered device at a time. Browser connections share the server playback snapshot.
+
+| Server to device | Payload in addition to `v: 1` and `id` |
 | --- | --- |
-| FE1 · Library | Render empty and populated libraries. Verify available title/category filters, category creation and refreshed song metadata after upload. Simulate failed reads and writes. |
-| FE2 · File upload | Assert the multipart fields `title`, `composer`, `category`, `midiPath` and `midiFile`. Exercise both valid extensions, missing metadata, an invalid replacement file after a valid selection, cancellation and retry after failure. Each attempt should send a single current set of fields. |
-| FE3 · Player | With no song, show the empty state. With a selected song, assert the branch's exact `loadMidi` payload, play/pause events, seek inputs at 0 and 100, and volume at 0 and 100. Confirm incoming state drives the controls where wired. |
-| FE4 · Multi-client | Open two sessions, load a song, change controls in each, and disconnect/reconnect one. For the shared playback requirement, verify both sessions converge on the same authoritative selection, position, play state and volume without duplicated commands. |
-| FE5 · Usability | Complete song selection, upload and playback from both viewport sizes. Check that dialogs, sliders and buttons remain reachable and usable with touch and keyboard. |
+| `pianoPrepare` | `positionUs`, `durationUs`, `volume` |
+| `pianoBatch` | `sequence` starting at zero, `throughUs`, and up to 32 events as `[scoreUs, note, velocity]`. A zero velocity means release. The watermark only advances after all events through it have been sent. |
+| `pianoArm`, `pianoStop`, `pianoHeartbeat` | No additional fields |
+| `pianoVolume` | `volume` as an integer percent |
 
-On `branch-websocket-fix`, use `localhost:3000` for HTTP and `localhost:1234` for Socket.IO. Smoke-test a browser build for one client handshake with no server-rendering dependency. Assert a MIDI path string for `loadMidi`, string volume values and the `timeUpdate` subscription. The search/category widgets are placeholders and the play state is local. Record filtering and multi-client convergence as V2 acceptance gaps if these checks fail.
+The device sends `deviceStatus {v, id, state, positionUs, reason?}`, with state `armed`, `playing`, `ended`, or `fault`. The ESP32 ignores stale sessions and duplicate sequence numbers. A sequence gap, late deadline, overfull queue, disconnect, or heartbeat timeout cancels the session and releases active outputs. Pause and seek start from a new session when playback resumes. Natural completion executes final-tick releases before clearing outputs.
 
-## Server
+## Bench procedure
 
-This branch needs the matching external NestJS implementation for live server tests. A test double can verify the Angular contract independently. Use a copy of the library data for integration tests.
+1. Claim the ESP32 through the firmware coordinator. Keep actuator power disconnected for the USB bench. Run `node server/test/bench-fixtures.js <output-directory>` and upload the three fixtures using a disposable library.
+2. Flash `esp32doit-devkit-v1-websocket-trace` and capture serial at 460800 baud. Start the server with `PIANO_TRACE=1`. Run the zero-rest chord, dense chords, rapid repeats and missing release, and pause/seek during playback. Use a browser on the server host for the Play latency measurement.
+3. Match the server's `batchDispatch` to serial `batchReceipt` by session and sequence. Use `schedule` for score time and intended local deadline, and `pwm` for the first output attempt and its deadline. Match onsets by session, key and deadline. For cross-clock timing, use the closest low-RTT `clockProbe` records to estimate server minus device clock offset as `(sendUs + receiveUs) / 2 - deviceUs`. Treat a run with dropped trace records as incomplete.
+4. Report absolute deadline error and separate startup latency. The proposed gates are **p95 ≤5 ms** at the output marker and **≤750 ms** from Play to first output for the zero-rest chord. The `play` trace records the browser's click timestamp and the server's monotonic and epoch timestamps. If the bench has no PCA boards, the serial marker measures the software's PWM-write attempt.
+5. Verify BLE discovery, Note On/Off reception and reconnect on the same ESP32 with the pinned BLE build. Compare both transports on the physical piano, with the same calibration and scores, before switching the everyday playback path.
 
-| Check | Pass condition |
+## Tested revisions and results
+
+Tested on 29 November 2026, Asia/Singapore. This document records the two code commits verified together. The subsequent documentation commit records the results without changing the tested server code.
+
+| Repository | Base | Tested revision | Publication |
+| --- | --- | --- | --- |
+| Player Piano, `codex/websocket-playback` | `8d22039812618776066bed6c60a65d2c705096b0` | `83e4ea14b1121af994f54dca71366202a2cb532c` | Local worktree |
+| Player Piano Server, `branch-websocket-fix` | `cbdd65167ceab9d8e4bef8866f2cc02064917f91` | `5395f9605ab72265f7af2ea1eee67f072568c41c` | Local commit on the existing branch |
+| Arduino-BLE-MIDI | — | `38393e1a095bc14aca4c889a1351d59a406d0527` | Published on the fork's `branch-h2zero/NimBLE-Arduino-migration` |
+
+| Check | Outcome |
 | --- | --- |
-| SV1 · Library HTTP | GET/POST `/api/categories`, GET/multipart POST `/api/crud`, and DELETE `/api/crud/<id>` match the Angular services. Valid uploads persist across restart. Missing metadata, invalid MIDI and unknown IDs produce controlled errors without changing existing records. |
-| SV2 · Socket contract | Establish the Socket.IO connection from the browser. Send a MIDI path to `loadMidi`, issue play/pause and seek, and verify that incoming `timeUpdate` drives the slider. Confirm string volume inputs are interpreted on the 0–100 scale. |
-| SV3 · Device output | Capture the ordered note stream at a mock ESP32 receiver. Verify pause/resume, interruption and volume against the [project requirements](project_requirements.md). |
+| Node.js 22.22.3, `node --test server/test/*.test.js` | 9 passed, including two browser-protocol clients, disposable HTTP upload/read/delete, MIDI timing and release fixtures, stale sessions, and the Arduino Engine.IO polling-to-WebSocket upgrade. The restored library MIDI parsed to 1,396 note events. |
+| Angular production build and ChromeHeadless | Build succeeded and 4 tests passed. The 555 kB initial bundle exceeds the existing 512 kB warning threshold. |
+| PlatformIO and native playback buffer | BLE, WebSocket, and WebSocket trace environments built. The native buffer tests passed for chords, deadlines, duplicates, sequence gaps, underrun, and session invalidation. |
+| ESP32 WebSocket bench over COM3, actuator power disconnected | Three fixtures completed. Pause, seek, and resume completed. The device confirmed receipt of all 64 dispatched batches with zero dropped trace records. Every key touched in each test session ended with a zero output marker. |
+| ESP32 BLE bench | Windows discovered the piano and the ESP32 logged incoming Note On and Note Off. An initial unacknowledged write check missed the second-round notes. The acknowledged write rerun with uncached service discovery completed both rounds and reconnect. |
+| Physical piano | The same-fixture WebSocket versus BLE comparison remains the release gate. The USB bench measured software PWM-write markers. |
 
-## MIDI timing and release
+| ESP32 fixture | p95 absolute onset error | First output from host command |
+| --- | ---: | ---: |
+| Zero-rest chord | 1.82 ms | approximately 234 ms |
+| Dense chords | 3.32 ms | approximately 240 ms |
+| Rapid repeats and missing release | 0.04 ms | approximately 232 ms |
+| Pause case | 3.36 ms | approximately 228 ms |
+| Resume after seek | 3.32 ms | approximately 284 ms |
 
-Use deterministic MIDI fixtures with a single note, a simultaneous chord, rapid repeats, an overlapping same-key pair, multiple channels, a tempo change and a corrupt file. Capture a monotonic timeline for intended event time, server dispatch and receiver arrival or actuation. Use a shared clock or calibrate the clocks before computing one-way latency. Report median and p95 inter-event timing error and end-to-end latency, plus event order, loss and duplicates. Include a dense passage and reconnect during playback. Check for stuck notes and queued-event bursts on pause, seek, stop, end of song and disconnect. Use a mock or virtual receiver first, then repeat with the matching ESP32 or ALSA destination on the bench. Record hardware, network conditions, fixture and clock settings. Set release limits with bench measurements as specified in [requirements](project_requirements.md#player-piano-server-requirements).
+The zero-rest chord spread was 1.76 ms. Startup used a Socket.IO test client on the server host and midpoint clock calibration, with a 42.67 ms probe RTT for the zero-rest trial. These values pass the provisional 5 ms and 750 ms gates. Rapid repeats exercise the existing mechanical scheduling rules. The firmware recorded two onset markers from three input strikes in that fixture and a zero final output for the key.
