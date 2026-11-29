@@ -11,13 +11,16 @@ import { CurrentSongComponent } from '../current-song/current-song.component';
 import { CategoryService } from '../categories.service';
 import { WebsocketService } from '../current-song/websocket.service';
 import { PlaybackState } from '../current-song/wsdata';
+import { PianoRollComponent } from '../piano-roll/piano-roll.component';
+import { serverUrl } from '../server-url';
 @Component({
   selector: 'app-song-list',
-  imports: [CurrentSongComponent, SongComponent, NgForOf, NgIf, FormsModule, ReactiveFormsModule],
+  imports: [CurrentSongComponent, SongComponent, PianoRollComponent, NgForOf, NgIf, FormsModule, ReactiveFormsModule],
   templateUrl: './song-list.component.html',
   styleUrl: './song-list.component.css'
 })
 export class SongListComponent {
+  readonly httpBase = serverUrl('http');
   songs: SongEntry[] = [];
   visibleSongs: SongEntry[] = [];
   categories: string[] = [];

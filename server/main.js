@@ -80,6 +80,12 @@ async function start({
   });
 
   class LibraryController {
+    tiles(revision) {
+      const score = playback.score;
+      if (score?.revision !== revision) throw new NotFoundException('Unknown tile revision');
+      return { revision, tiles: score.tiles };
+    }
+
     async songs() {
       return (await library.read()).songs;
     }
@@ -110,6 +116,7 @@ async function start({
   }
 
   const routes = [
+    ['tiles', Get('visualization/tiles/:revision'), Param('revision')],
     ['songs', Get('crud')],
     ['categories', Get('categories')],
     ['addSong', Post('crud'), Req()],

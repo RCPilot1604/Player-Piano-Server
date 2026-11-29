@@ -1,4 +1,6 @@
 const { performance } = require('node:perf_hooks');
+const { randomUUID } = require('node:crypto');
+const { tilesFromSchedule } = require('./visualization');
 
 const VERSION = 1;
 const PREBUFFER_US = 500_000;
@@ -20,6 +22,7 @@ class Playback {
     this.positionUs = 0;
     this.volume = 50;
     this.error = null;
+    this.visualizationEpoch = 0;
   }
 
   position() {
@@ -30,13 +33,22 @@ class Playback {
 
   snapshot() {
     const durationUs = this.score?.durationUs ?? 0;
+    const positionUs = this.position();
     return {
       song: this.score?.song ?? null,
       state: this.session?.state ?? 'paused',
-      position: durationUs ? this.position() / durationUs * 100 : 0,
+      position: durationUs ? positionUs / durationUs * 100 : 0,
       volume: this.volume,
       deviceConnected: this.device !== null,
       error: this.error,
+      visualization: {
+        revision: this.score?.revision ?? null,
+        positionMs: positionUs / 1000,
+        durationMs: durationUs / 1000,
+        startMs: (this.session?.startUs ?? positionUs) / 1000,
+        epoch: this.visualizationEpoch,
+        playing: this.session?.state === 'playing',
+      },
     };
   }
 
@@ -70,7 +82,12 @@ class Playback {
     if (request !== this.loadRequest) return;
     this.loadingPath = null;
     this.stop();
-    this.score = score;
+    this.score = {
+      ...score,
+      revision: randomUUID(),
+      tiles: tilesFromSchedule(score.events, score.durationUs),
+    };
+    this.visualizationEpoch++;
     this.positionUs = 0;
     this.publish();
   }
@@ -105,6 +122,7 @@ class Playback {
     this.error = null;
     this.session = {
       id: ++this.nextId,
+      startUs: this.positionUs,
       state: 'buffering',
       sequence: 0,
       nextEvent: nextEvent === -1 ? this.score.events.length : nextEvent,
@@ -112,6 +130,7 @@ class Playback {
       updatedAt: now,
       heartbeatAt: now,
     };
+    this.visualizationEpoch++;
     this.send('pianoPrepare', { positionUs: this.positionUs, durationUs: this.score.durationUs, volume: this.volume });
     this.fill(this.positionUs + PREBUFFER_US);
     this.send('pianoArm');
@@ -138,6 +157,7 @@ class Playback {
     const wasPlaying = this.session !== null;
     this.stop();
     this.positionUs = Math.floor(this.score.durationUs * percent / 100);
+    this.visualizationEpoch++;
     if (wasPlaying && percent < 100) this.play();
     else this.publish();
   }

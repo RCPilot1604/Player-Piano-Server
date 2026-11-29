@@ -83,3 +83,13 @@ On 30 November 2026 (Singapore time), automated desktop and mobile-sized Chrome 
 - ESP32 sessions 4, 5 and 6 received all 21 dispatched batches with no dropped trace rows. The paused session ended with zero output for all 16 touched keys. The resumed session began with score time 3,368,750 µs, after the seek point, and ended at zero for all 16 touched keys. Muted playback scheduled eight events and emitted no positive PWM markers.
 
 Local evidence is in `%TEMP%\piano-ui-e2e` as `browser-final.log`, `reconnect.log`, `server.log`, `device.log` and `device-verification.log`. The browser and firmware checks reached software PWM-write attempts.
+
+## Falling-note verification
+
+The visualization starts from `branch-websocket-fix` at `6ce2c0f`. The browser schema is additive and firmware protocol v1 is unchanged.
+
+- On Node.js 22, `node --test server/test/*.test.js` passed all 11 tests. Added coverage includes overlaps, missing releases, revision invalidation and waiting for the device's playing report.
+- The Angular production build and all nine ChromeHeadless tests passed. The initial bundle was 563.27 kB against the existing 512 kB warning budget.
+- Chrome drove the built UI against an isolated backend and a simulated Socket.IO piano. Checked initial tiles, the arming guard, scheduled key highlights, pause, seek, Tile zoom, narrow viewport scrolling at DPR 2, reload and device disconnect.
+- A 60,000-tile score matched the full visible-window scan across 500 Chrome samples. The busiest window returned 192 tiles. Indexed lookup p95 was below Chrome's timer resolution versus 0.5 ms for the full scan. This measures lookup CPU time.
+- The prior ESP32 bench evidence above covers firmware timing. Canvas-to-output alignment on the ESP32 and physical piano remains unmeasured for the new viewer.

@@ -1,4 +1,5 @@
 import { SongEntry } from '../song-entry';
+import { VisualizationState } from '../piano-roll/timeline';
 
 export interface PlaybackState {
   song: SongEntry | null;
@@ -7,4 +8,5 @@ export interface PlaybackState {
   volume: number;
   deviceConnected: boolean;
   error: string | null;
+  visualization?: VisualizationState;
 }

@@ -1,0 +1,12 @@
+<section aria-label="Falling note visualization">
+  <label class="zoom">Tile zoom
+    <input type="range" min="0.5" max="2" step="0.1" value="1" #zoom (input)="setZoom(zoom.value)">
+  </label>
+  <p class="status" role="status" [hidden]="!status">{{ status }}</p>
+  <div class="viewport" #viewport>
+    <div class="instrument">
+      <canvas #roll aria-label="Scheduled falling notes"></canvas>
+      <canvas #keyboard aria-label="Piano key highlights" (click)="selectKey($event)"></canvas>
+    </div>
+  </div>
+</section>

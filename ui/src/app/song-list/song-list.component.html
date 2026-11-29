@@ -26,3 +26,4 @@
     <app-current-song [playback]="playback"></app-current-song>
     </div>
 </section>
+<piano-roll [apiBase]="httpBase" [state]="playback?.visualization ?? null"></piano-roll>

@@ -13,3 +13,9 @@ Branch `branch-websocket-fix` uses the Angular browser client and a NestJS backe
 The browser commands are `loadMidi`, `play`, `pause`, `seek` (numeric percent), and `volume` (string or numeric percent). It receives `timeUpdate` (numeric percent) and `playbackState` (song, state, position, volume, device status and error). Command errors are sent as `playbackError`.
 
 See the [verification document](verification.md) for setup, the wire contract, the tested repository revisions, and the bench procedure.
+
+## Falling-note visualization
+
+The renderer uses the score schedule passed to the WebSocket batch sender. `GET /api/visualization/tiles/:revision` returns `{revision, tiles}` for the current score. Each tile carries `note`, `startMs`, `endMs`, `velocity` and `track`. The transport schedule omits track metadata, so these tiles use track 0. Replacing or unloading the score invalidates the previous revision.
+
+The additive `playbackState.visualization` contains `revision`, `positionMs`, `durationMs`, `startMs`, `epoch` and `playing`. Tile motion starts when the ESP32 reports `playing`. The browser interpolates bounded motion between snapshots and resets on a new epoch. The two canvases share 88-key geometry, horizontal scrolling and a backing store sized for the device pixel ratio. Tile zoom changes the vertical time scale.

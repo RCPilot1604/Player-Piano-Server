@@ -1,0 +1,162 @@
+import { HttpClient } from '@angular/common/http';
+import { Component, ElementRef, EventEmitter, Input, NgZone, OnChanges,
+  OnDestroy, AfterViewInit, Output, ViewChild, inject } from '@angular/core';
+import { Subscription } from 'rxjs';
+import { PlaybackClock, Tile, TileIndex, VisualizationState, colors, keys } from './timeline';
+
+@Component({
+  selector: 'piano-roll',
+  templateUrl: './piano-roll.component.html',
+  styleUrl: './piano-roll.component.css',
+})
+export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
+  @Input() apiBase = '';
+  @Input() state: VisualizationState | null = null;
+  @Output() keyPressed = new EventEmitter<number>();
+  @ViewChild('roll', { static: true }) private roll!: ElementRef<HTMLCanvasElement>;
+  @ViewChild('keyboard', { static: true }) private keyboard!: ElementRef<HTMLCanvasElement>;
+  @ViewChild('viewport', { static: true }) private viewport!: ElementRef<HTMLDivElement>;
+
+  private readonly http = inject(HttpClient);
+  private readonly zone = inject(NgZone);
+  private readonly clock = new PlaybackClock();
+  private index = new TileIndex();
+  private subscribedRevision: string | null = null;
+  private tilesRequest?: Subscription;
+  private resize?: ResizeObserver;
+  private frame: number | null = null;
+  private initialized = false;
+  private zoom = 1;
+  status = '';
+
+  ngAfterViewInit() {
+    this.initialized = true;
+    this.zone.runOutsideAngular(() => {
+      this.resize = new ResizeObserver(() => this.invalidate());
+      this.resize.observe(this.roll.nativeElement);
+      this.resize.observe(this.keyboard.nativeElement);
+      this.viewport.nativeElement.addEventListener('scroll', this.invalidate, { passive: true });
+    });
+    this.invalidate();
+  }
+
+  ngOnChanges() {
+    this.clock.update(this.state, performance.now());
+    const revision = this.state?.revision ?? null;
+    if (revision !== this.subscribedRevision) {
+      this.tilesRequest?.unsubscribe();
+      this.subscribedRevision = revision;
+      this.index = new TileIndex();
+      this.status = revision ? 'Loading note tiles…' : '';
+      if (revision) {
+        const url = this.apiBase.replace(/\/$/, '') + '/api/visualization/tiles/' + encodeURIComponent(revision);
+        this.tilesRequest = this.http.get<{ revision: string; tiles: Tile[] }>(url).subscribe({
+          next: result => {
+            if (this.state?.revision !== revision || result.revision !== revision) return;
+            this.index = new TileIndex(Array.isArray(result.tiles) ? result.tiles : [], this.state.durationMs);
+            this.status = '';
+            this.invalidate();
+          },
+          error: () => {
+            if (this.state?.revision === revision) this.status = 'Note tiles are unavailable.';
+          },
+        });
+      }
+    }
+    this.invalidate();
+  }
+
+  setZoom(value: string) {
+    this.zoom = Number(value);
+    this.invalidate();
+  }
+
+  selectKey(event: MouseEvent) {
+    const box = this.keyboard.nativeElement.getBoundingClientRect();
+    const x = (event.clientX - box.left) / box.width;
+    const eligible = (key: typeof keys[number]) => x >= key.left && x < key.left + key.width;
+    const black = event.clientY - box.top < box.height * 0.62 && keys.find(key => key.black && eligible(key));
+    const selected = black || keys.find(key => !key.black && eligible(key));
+    if (selected) this.keyPressed.emit(selected.note);
+  }
+
+  ngOnDestroy() {
+    this.initialized = false;
+    this.tilesRequest?.unsubscribe();
+    this.resize?.disconnect();
+    this.viewport.nativeElement.removeEventListener('scroll', this.invalidate);
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
+  }
+
+  private invalidate = () => {
+    if (!this.initialized || this.frame !== null) return;
+    this.zone.runOutsideAngular(() => {
+      this.frame = requestAnimationFrame(now => {
+        this.frame = null;
+        this.render(now);
+        if (this.clock.advancing(now)) this.invalidate();
+      });
+    });
+  };
+
+  private surface(canvas: HTMLCanvasElement) {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const dpr = devicePixelRatio || 1;
+    const backingWidth = Math.round(width * dpr);
+    const backingHeight = Math.round(height * dpr);
+    if (canvas.width !== backingWidth) canvas.width = backingWidth;
+    if (canvas.height !== backingHeight) canvas.height = backingHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || !width || !height) return null;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    return { width, height, ctx };
+  }
+
+  private render(now: number) {
+    const roll = this.surface(this.roll.nativeElement);
+    const keyboard = this.surface(this.keyboard.nativeElement);
+    if (!roll || !keyboard) return;
+    const viewport = this.viewport.nativeElement;
+    const left = viewport.scrollLeft;
+    const right = left + viewport.clientWidth;
+    const position = this.clock.at(now);
+    const scale = 0.2 * this.zoom;
+    const horizon = position + roll.height / scale;
+    const playing = this.clock.advancing(now);
+    const start = this.state?.startMs ?? 0;
+    const colorsByKey: (string | undefined)[] = [];
+
+    for (const black of [false, true]) {
+      keys.forEach((key, index) => {
+        if (key.black !== black) return;
+        const x = key.left * roll.width;
+        const width = key.width * roll.width;
+        if (x + width < left || x > right) return;
+
+        let active: Tile | undefined;
+        this.index.visit(index, position, horizon, tile => {
+          if (playing && tile.startMs < start) return;
+          if (playing && tile.startMs <= position && (!active || tile.startMs >= active.startMs)) active = tile;
+          const bottom = roll.height - (Math.max(position, tile.startMs) - position) * scale;
+          const top = Math.max(0, roll.height - (tile.endMs - position) * scale);
+          roll.ctx.globalAlpha = 0.58 + tile.velocity / 310;
+          roll.ctx.fillStyle = colors[tile.track % colors.length];
+          roll.ctx.fillRect(x + 1, top, Math.max(1, width - 2), Math.max(1, bottom - top));
+        });
+        if (active) colorsByKey[index] = colors[active.track % colors.length];
+        keyboard.ctx.fillStyle = colorsByKey[index] ?? (black ? '#19191d' : '#f5f4f2');
+        const keyX = key.left * keyboard.width;
+        const keyWidth = key.width * keyboard.width;
+        const height = black ? keyboard.height * 0.62 : keyboard.height;
+        keyboard.ctx.fillRect(keyX, 0, keyWidth, height);
+        keyboard.ctx.strokeStyle = black ? '#555' : '#aaa';
+        keyboard.ctx.strokeRect(keyX, 0, keyWidth, height);
+      });
+    }
+    roll.ctx.globalAlpha = 1;
+    roll.ctx.fillStyle = '#abb0be';
+    roll.ctx.fillRect(0, roll.height - 1, roll.width, 1);
+  }
+}

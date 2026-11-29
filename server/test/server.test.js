@@ -71,7 +71,11 @@ test('two browsers and a device exchange playback state over real WebSockets', a
   await Promise.all([ready, welcome]);
   const selected = until(browser2, 'playbackState', state => state.song?.id === song.id);
   browser1.emit('loadMidi', song.midiPath);
-  await selected;
+  const snapshot = await selected;
+  const tilesUrl = api + 'visualization/tiles/' + snapshot.visualization.revision;
+  const tilePayload = await (await fetch(tilesUrl)).json();
+  assert.equal(tilePayload.revision, snapshot.visualization.revision);
+  assert.deepEqual(tilePayload.tiles, [{ note: 60, startMs: 0, endMs: 500, velocity: 80, track: 0 }]);
   const prepare = until(piano, 'pianoPrepare');
   const arm = until(piano, 'pianoArm');
   const batch = until(piano, 'pianoBatch');
@@ -89,6 +93,7 @@ test('two browsers and a device exchange playback state over real WebSockets', a
   piano.disconnect();
   await paused;
   assert.equal((await fetch(api + 'crud/' + song.id, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(tilesUrl)).status, 404);
 });
 
 test('Arduino-style Engine.IO polling upgrade carries the device handshake', async t => {
