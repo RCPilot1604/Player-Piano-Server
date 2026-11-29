@@ -14,6 +14,9 @@ describe('SongComponent', () => {
 
     fixture = TestBed.createComponent(SongComponent);
     component = fixture.componentInstance;
+    fixture.componentRef.setInput('song', {
+      id: 1, title: 'Fixture', composer: 'Test', category: 'Test', midiPath: './assets/midi/fixture.mid',
+    });
     fixture.detectChanges();
   });
 

@@ -1,0 +1,232 @@
+const { performance } = require('node:perf_hooks');
+
+const VERSION = 1;
+const PREBUFFER_US = 500_000;
+const TARGET_US = 750_000;
+const BATCH_SIZE = 32;
+const DEVICE_TIMEOUT_MS = 1_500;
+
+class Playback {
+  constructor(library, publish, clock = () => performance.now()) {
+    this.library = library;
+    this.publish = publish;
+    this.clock = clock;
+    this.device = null;
+    this.score = null;
+    this.session = null;
+    this.loadRequest = 0;
+    this.loadingPath = null;
+    this.nextId = 0;
+    this.positionUs = 0;
+    this.volume = 50;
+    this.error = null;
+  }
+
+  position() {
+    if (this.session?.state !== 'playing') return this.positionUs;
+    const estimate = this.positionUs + Math.max(0, this.clock() - this.session.updatedAt) * 1_000;
+    return Math.floor(Math.min(estimate, this.score.durationUs, this.session.throughUs));
+  }
+
+  snapshot() {
+    const durationUs = this.score?.durationUs ?? 0;
+    return {
+      song: this.score?.song ?? null,
+      state: this.session?.state ?? 'paused',
+      position: durationUs ? this.position() / durationUs * 100 : 0,
+      volume: this.volume,
+      deviceConnected: this.device !== null,
+      error: this.error,
+    };
+  }
+
+  attach(socket) {
+    if (this.device && this.device !== socket) return false;
+    this.device = socket;
+    this.error = null;
+    this.publish();
+    return true;
+  }
+
+  detach(socket) {
+    if (this.device !== socket) return;
+    this.stop('Piano disconnected');
+    this.device = null;
+    this.publish();
+  }
+
+  async load(midiPath) {
+    if (typeof midiPath !== 'string') throw new Error('Select a MIDI file');
+    const request = ++this.loadRequest;
+    this.loadingPath = midiPath;
+    let score;
+    try {
+      score = await this.library.load(midiPath);
+    } catch (error) {
+      if (request !== this.loadRequest) return;
+      this.loadingPath = null;
+      throw error;
+    }
+    if (request !== this.loadRequest) return;
+    this.loadingPath = null;
+    this.stop();
+    this.score = score;
+    this.positionUs = 0;
+    this.publish();
+  }
+
+  unloadSong(song) {
+    if (this.loadingPath === song.midiPath) {
+      ++this.loadRequest;
+      this.loadingPath = null;
+    }
+    if (this.score?.song.midiPath === song.midiPath) {
+      this.stop();
+      this.score = null;
+      this.positionUs = 0;
+      this.publish();
+    }
+  }
+
+  play(clientPlayEpochUs) {
+    if (this.session) return;
+    if (!this.score) throw new Error('Select a song first');
+    if (!this.device) throw new Error('Piano is disconnected');
+    if (this.positionUs >= this.score.durationUs) this.positionUs = 0;
+    const nextEvent = this.score.events.findIndex(event => event[0] >= this.positionUs);
+    const now = this.clock();
+    if (process.env.PIANO_TRACE === '1') {
+      console.log(JSON.stringify({
+        event: 'play', id: this.nextId + 1, serverUs: Math.round(now * 1000),
+        serverEpochUs: Math.round((performance.timeOrigin + now) * 1000),
+        clientPlayEpochUs: Number.isSafeInteger(clientPlayEpochUs) ? clientPlayEpochUs : null,
+      }));
+    }
+    this.error = null;
+    this.session = {
+      id: ++this.nextId,
+      state: 'buffering',
+      sequence: 0,
+      nextEvent: nextEvent === -1 ? this.score.events.length : nextEvent,
+      throughUs: this.positionUs - 1,
+      updatedAt: now,
+      heartbeatAt: now,
+    };
+    this.send('pianoPrepare', { positionUs: this.positionUs, durationUs: this.score.durationUs, volume: this.volume });
+    this.fill(this.positionUs + PREBUFFER_US);
+    this.send('pianoArm');
+    this.publish();
+  }
+
+  stop(error = null) {
+    if (this.session) {
+      this.positionUs = this.position();
+      this.send('pianoStop');
+      this.session = null;
+    }
+    this.error = error;
+  }
+
+  pause() {
+    this.stop();
+    this.publish();
+  }
+
+  seek(value) {
+    const percent = percentage(value);
+    if (!this.score) return;
+    const wasPlaying = this.session !== null;
+    this.stop();
+    this.positionUs = Math.floor(this.score.durationUs * percent / 100);
+    if (wasPlaying && percent < 100) this.play();
+    else this.publish();
+  }
+
+  adjustVolume(value) {
+    this.volume = Math.round(percentage(value));
+    if (this.session) this.send('pianoVolume', { volume: this.volume });
+    this.publish();
+  }
+
+  send(name, fields = {}) {
+    if (process.env.PIANO_TRACE === '1' && name === 'pianoBatch') {
+      console.log(JSON.stringify({
+        event: 'batchDispatch', id: this.session.id, sequence: fields.sequence,
+        serverUs: Math.round(this.clock() * 1_000), firstUs: fields.events[0]?.[0] ?? null,
+        throughUs: fields.throughUs, count: fields.events.length,
+      }));
+    }
+    this.device?.emit(name, { v: VERSION, id: this.session.id, ...fields });
+  }
+
+  fill(untilUs) {
+    const session = this.session;
+    const throughUs = Math.min(untilUs, this.score.durationUs);
+    if (throughUs <= session.throughUs) return;
+    const events = this.score.events;
+    let end = session.nextEvent;
+    while (end < events.length && events[end][0] <= throughUs) {
+      if (end - session.nextEvent === BATCH_SIZE) {
+        this.batch(end, session.throughUs);
+      }
+      end++;
+    }
+    this.batch(end, throughUs);
+  }
+
+  batch(end, throughUs) {
+    const session = this.session;
+    this.send('pianoBatch', {
+      sequence: session.sequence++,
+      throughUs,
+      events: this.score.events.slice(session.nextEvent, end),
+    });
+    session.nextEvent = end;
+    session.throughUs = throughUs;
+  }
+
+  deviceStatus(socket, status) {
+    const session = this.session;
+    if (socket !== this.device || !session || status?.v !== VERSION || status.id !== session.id) return;
+    if (status.state === 'fault') {
+      this.stop(typeof status.reason === 'string' ? status.reason.slice(0, 100) : 'Piano stopped');
+    } else if (status.state === 'ended') {
+      this.session = null;
+      this.positionUs = this.score.durationUs;
+    } else if (status.state === 'armed' || status.state === 'playing') {
+      if (!Number.isSafeInteger(status.positionUs) || status.positionUs < this.positionUs ||
+          status.positionUs > session.throughUs) return;
+      if (session.state === 'playing' && status.state === 'armed') return;
+      session.state = status.state;
+      session.updatedAt = this.clock();
+      this.positionUs = status.positionUs;
+      if (session.state === 'playing') this.fill(this.positionUs + TARGET_US);
+    } else {
+      return;
+    }
+    this.publish();
+  }
+
+  tick() {
+    const session = this.session;
+    if (!session) return;
+    const now = this.clock();
+    if (now - session.updatedAt >= DEVICE_TIMEOUT_MS) {
+      this.stop('Piano stopped reporting playback');
+      this.publish();
+    } else if (now - session.heartbeatAt >= 250) {
+      this.send('pianoHeartbeat');
+      session.heartbeatAt = now;
+    }
+  }
+}
+
+function percentage(value) {
+  if ((typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) ||
+      !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 100) {
+    throw new Error('Expected a percentage between 0 and 100');
+  }
+  return Number(value);
+}
+
+module.exports = { Playback, VERSION };

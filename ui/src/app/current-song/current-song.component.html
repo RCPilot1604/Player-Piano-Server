@@ -1,14 +1,20 @@
-
-<div *ngIf="song">
-    <h2>{{ song.title }}</h2>
-    <p><strong>Composer:</strong> {{ song.composer }}</p>
-    <p><strong>MIDI Path:</strong> <a [href]="song.midiPath">{{ song.midiPath }}</a></p>
-    <div>
-      <button (click)="togglePlayPause()">{{ isPlaying ? 'Pause' : 'Play' }}</button>
-      <input type="range" min="0" max="100" [(ngModel)]="currentTime" (input)="seekTo(getValue($event))">
-      <input type="range" min="0" max="100" [(ngModel)]="volume" (input)="setVolume(getValue($event))">
-    </div>
+<div *ngIf="playback?.song as song; else noSong">
+  <h2>{{ song.title }}</h2>
+  <p>Composer: {{ song.composer }}</p>
+  <p><a [href]="songs.midiUrl(song.id)">MIDI file</a></p>
+  <button (click)="togglePlayPause()" [disabled]="!playback?.deviceConnected">
+    {{ playback?.state === 'paused' ? 'Play' : 'Pause' }}
+  </button>
+  <label>
+    Position
+    <input #position type="range" min="0" max="100" [value]="playback?.position ?? 0"
+      (change)="seekTo(position.value)">
+  </label>
+  <label>
+    Volume
+    <input #volume type="range" min="0" max="100" [value]="playback?.volume ?? 50"
+      (change)="setVolume(volume.value)">
+  </label>
 </div>
-<div *ngIf="!song">
-    <p>No song selected.</p>
-</div>
+<ng-template #noSong><p>No song selected.</p></ng-template>
+<p role="status" *ngIf="playback && !playback.deviceConnected">Piano disconnected.</p>

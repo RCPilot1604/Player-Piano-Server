@@ -28,7 +28,7 @@ import { NgIf, NgForOf } from '@angular/common';
         <label for="midiFile"> Upload MIDI File: </label>
         <input type="file" class="file-input" formControlName="midiFile" (change)="onFileSelected($event)" #fileUpload>
         <div class="file-upload"> {{fileName || "No file uploaded yet."}}
-          <button mat-mini-fab color="primary" class="upload-btn" (click)="fileUpload.click()">
+          <button type="button" mat-mini-fab color="primary" class="upload-btn" (click)="fileUpload.click()">
             <mat-icon>attach_file</mat-icon>
           </button>
         </div>
@@ -55,7 +55,6 @@ export class AddSongDialogComponent {
 
   categories: string[] = [];
   fileName = '';
-  formData = new FormData(); 
   selectedFile: File | null = null;
   fileError: string | null = null;
   formError: string | null = null;
@@ -81,12 +80,13 @@ export class AddSongDialogComponent {
   addNewSong(): void{
     if (this.newSongForm.valid && this.selectedFile) {
       this.formError = null; // Clear any previous error
-      this.formData.append('title', this.newSongForm.value.title ?? '');
-      this.formData.append('composer', this.newSongForm.value.composer ?? '');
-      this.formData.append('category', this.newSongForm.value.category ?? '');
-      this.formData.append('midiPath', this.fileName ?? '');
-      this.formData.append('midiFile', this.selectedFile);
-      this.songsService.addSong(this.formData).subscribe(() => {
+      const formData = new FormData();
+      formData.append('title', this.newSongForm.value.title ?? '');
+      formData.append('composer', this.newSongForm.value.composer ?? '');
+      formData.append('category', this.newSongForm.value.category ?? '');
+      formData.append('midiPath', this.fileName);
+      formData.append('midiFile', this.selectedFile);
+      this.songsService.addSong(formData).subscribe(() => {
         this.snackBar.open('Song added successfully!', 'Close', {
           duration: 3000,
         });
@@ -116,6 +116,8 @@ export class AddSongDialogComponent {
         this.selectedFile = file;
         this.fileError = null; // Clear any previous error
       } else {
+        this.selectedFile = null;
+        this.fileName = '';
         this.fileError = 'Invalid file type. Only .mid and .midi files are allowed.';
         input.value = '';
       }

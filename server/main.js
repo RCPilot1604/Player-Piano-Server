@@ -1,0 +1,185 @@
+require('reflect-metadata');
+
+const path = require('node:path');
+const { createServer } = require('node:http');
+const { Module, Controller, Body, Param, Req, Get, Post, Delete, StreamableFile, NotFoundException } =
+  require('@nestjs/common');
+const { NestFactory } = require('@nestjs/core');
+const { Server } = require('socket.io');
+const multer = require('multer');
+const { Library, MAX_MIDI_BYTES } = require('./library');
+const { Playback, VERSION } = require('./playback');
+
+async function start({
+  host = process.env.PIANO_BIND ?? '0.0.0.0',
+  httpPort = Number(process.env.PIANO_HTTP_PORT ?? 3000),
+  socketPort = Number(process.env.PIANO_SOCKET_PORT ?? 1234),
+  origin = process.env.PIANO_UI_ORIGIN ?? '*',
+  database = process.env.PIANO_DB ?? path.join(__dirname, '..', 'db.json'),
+  midiDirectory = process.env.PIANO_MIDI_DIR ?? path.join(__dirname, '..', 'assets', 'midi'),
+  logger,
+} = {}) {
+  const library = new Library(database, midiDirectory);
+  const socketHttp = createServer((request, response) => response.writeHead(404).end());
+  const io = new Server(socketHttp, { cors: { origin } });
+  const publish = () => {
+    const snapshot = playback.snapshot();
+    io.to('browser').emit('playbackState', snapshot);
+    io.to('browser').emit('timeUpdate', snapshot.position);
+  };
+  const playback = new Playback(library, publish);
+  const tracing = process.env.PIANO_TRACE === '1';
+  let lastProbe = 0;
+
+  io.on('connection', socket => {
+    socket.join('browser');
+    socket.emit('pianoIdentify', { v: VERSION });
+    socket.emit('playbackState', playback.snapshot());
+    socket.on('getPlaybackState', () => socket.emit('playbackState', playback.snapshot()));
+    socket.on('deviceHello', data => {
+      if (data?.v !== VERSION || !playback.attach(socket)) {
+        socket.emit('deviceRejected', { v: VERSION });
+        socket.disconnect();
+        return;
+      }
+      socket.leave('browser');
+      socket.emit('deviceWelcome', { v: VERSION });
+    });
+    socket.on('deviceStatus', data => playback.deviceStatus(socket, data));
+    socket.on('deviceClock', data => {
+      if (tracing && socket === playback.device && data?.v === VERSION &&
+          Number.isSafeInteger(data.serverUs) && Number.isSafeInteger(data.deviceUs)) {
+        console.log(JSON.stringify({
+          event: 'clockProbe', sendUs: data.serverUs, deviceUs: data.deviceUs,
+          receiveUs: Math.round(playback.clock() * 1000),
+        }));
+      }
+    });
+    socket.on('disconnect', () => playback.detach(socket));
+
+    const controls = {
+      loadMidi: value => playback.load(value),
+      play: value => playback.play(value?.clientPlayEpochUs),
+      pause: () => playback.pause(),
+      seek: value => playback.seek(value),
+      volume: value => playback.adjustVolume(value),
+    };
+    for (const [name, run] of Object.entries(controls)) {
+      socket.on(name, async (value, reply) => {
+        if (!socket.rooms.has('browser')) return;
+        try {
+          await run(value);
+          if (typeof reply === 'function') reply({ ok: true });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          socket.emit('playbackError', message);
+          if (typeof reply === 'function') reply({ ok: false, error: message });
+        }
+      });
+    }
+  });
+
+  class LibraryController {
+    async songs() {
+      return (await library.read()).songs;
+    }
+
+    async categories() {
+      return (await library.read()).categories.map(category => category.name);
+    }
+
+    addSong(request) {
+      return library.addSong(request.body ?? {}, request.file);
+    }
+
+    addCategory(body) {
+      return library.addCategory(body?.name);
+    }
+
+    async deleteSong(id) {
+      const removed = await library.removeSong(Number(id));
+      playback.unloadSong(removed);
+      return removed;
+    }
+
+    async midi(id) {
+      const song = (await library.read()).songs.find(entry => entry.id === Number(id));
+      if (!song) throw new NotFoundException('Unknown song');
+      return new StreamableFile(await library.midi(song), { type: 'audio/midi' });
+    }
+  }
+
+  const routes = [
+    ['songs', Get('crud')],
+    ['categories', Get('categories')],
+    ['addSong', Post('crud'), Req()],
+    ['addCategory', Post('categories'), Body()],
+    ['deleteSong', Delete('crud/:id'), Param('id')],
+    ['midi', Get('crud/:id/midi'), Param('id')],
+  ];
+  for (const [name, route, argument] of routes) {
+    const prototype = LibraryController.prototype;
+    if (argument) argument(prototype, name, 0);
+    route(prototype, name, Object.getOwnPropertyDescriptor(prototype, name));
+  }
+  Controller('api')(LibraryController);
+  class AppModule {}
+  Module({ controllers: [LibraryController] })(AppModule);
+
+  const app = await NestFactory.create(AppModule, { cors: { origin }, logger, abortOnError: false });
+  const upload = multer({ limits: { fileSize: MAX_MIDI_BYTES, files: 1, fields: 5, fieldSize: 1024 } })
+    .single('midiFile');
+  app.use('/api/crud', (req, res, next) => {
+    if (req.method !== 'POST') return next();
+    upload(req, res, error => {
+      if (error) res.status(400).json({ message: error.message });
+      else next();
+    });
+  });
+
+  async function close() {
+    clearInterval(interval);
+    await new Promise(resolve => io.close(resolve));
+    await app.close();
+  }
+
+  const interval = setInterval(() => {
+    playback.tick();
+    const now = playback.clock();
+    if (tracing && playback.device && now - lastProbe >= 1000) {
+      lastProbe = now;
+      playback.device.emit('pianoClockProbe', { v: VERSION, serverUs: Math.round(now * 1000) });
+    }
+  }, 50);
+  try {
+    await app.listen(httpPort, host);
+    await new Promise((resolve, reject) => {
+      socketHttp.once('error', reject);
+      socketHttp.listen(socketPort, host, () => {
+        socketHttp.removeListener('error', reject);
+        resolve();
+      });
+    });
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return { close, httpPort: app.getHttpServer().address().port, socketPort: socketHttp.address().port };
+}
+
+if (require.main === module) {
+  start().then(instance => {
+    const stop = () => instance.close().catch(error => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+    console.log(`Player Piano HTTP :${instance.httpPort}, Socket.IO :${instance.socketPort}`);
+  }).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { start };

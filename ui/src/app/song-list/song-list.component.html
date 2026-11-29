@@ -18,6 +18,7 @@
         <input type="text" id="newCategory" formControlName="category" required>
         <button type="submit" [disabled]="!newCategoryForm.valid">Add</button>
     </form>
-    <app-current-song [song]="currentSong"></app-current-song>
+    <p *ngIf="error" role="alert">{{ error }}</p>
+    <app-current-song [playback]="playback"></app-current-song>
     </div>
 </section>

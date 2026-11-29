@@ -1,18 +1,19 @@
-import { Component, inject, Output } from '@angular/core';
+import { Component, DestroyRef, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SongEntry } from '../song-entry';
 import { SongComponent } from '../song/song.component';
 import { SongsService } from '../songs.service';
-import { NgForOf } from '@angular/common';
+import { NgForOf, NgIf } from '@angular/common';
 import { AddSongDialogComponent } from '../add-song-dialog/add-song-dialog.component';
 import { MatDialog } from '@angular/material/dialog';
 import { FormsModule, FormGroup, FormControl, ReactiveFormsModule } from '@angular/forms';
 import { CurrentSongComponent } from '../current-song/current-song.component';
 import { CategoryService } from '../categories.service';
 import { WebsocketService } from '../current-song/websocket.service';
+import { PlaybackState } from '../current-song/wsdata';
 @Component({
   selector: 'app-song-list',
-  imports: [CurrentSongComponent, SongComponent, NgForOf, FormsModule, ReactiveFormsModule],
-  providers: [SongsService, WebsocketService, CategoryService],
+  imports: [CurrentSongComponent, SongComponent, NgForOf, NgIf, FormsModule, ReactiveFormsModule],
   templateUrl: './song-list.component.html',
   styleUrl: './song-list.component.css'
 })
@@ -20,7 +21,9 @@ export class SongListComponent {
   songs: SongEntry[] = [];
   songsService: SongsService = inject(SongsService);
   websocket: WebsocketService = inject(WebsocketService);
-  currentSong: SongEntry | null = null;
+  playback: PlaybackState | null = null;
+  error: string | null = null;
+  private destroyRef = inject(DestroyRef);
   dialog: MatDialog = inject(MatDialog);
   
   
@@ -37,22 +40,32 @@ export class SongListComponent {
   
   ngOnInit() {
     this.refreshSongs();
+    this.websocket.fromEvent<PlaybackState>('playbackState')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(state => {
+        this.playback = state;
+        this.error = state.error;
+      });
+    this.websocket.fromEvent<string>('playbackError')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(message => this.error = message);
+    this.websocket.fromEvent('disconnect')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.playback = null;
+        this.error = 'Playback server disconnected.';
+      });
+    this.websocket.emit('getPlaybackState');
   }
   
   refreshSongs() {
-    this.songsService.getSong().subscribe(data => {
-      console.log(data);
-      this.songs = data as SongEntry[];
-    });
+    this.songsService.getSong().subscribe(data => this.songs = data);
   }
   deleteSong(id: number) {
-    this.songsService.deleteSong(id).subscribe((data) => {
-      console.log(data);
-    });
+    this.songsService.deleteSong(id).subscribe(() => this.refreshSongs());
   }
 
   onSongClicked(song: SongEntry) {
-    this.currentSong = song;
     this.websocket.emit('loadMidi', song.midiPath);
   }
 

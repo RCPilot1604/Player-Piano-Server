@@ -1,0 +1,3 @@
+node_modules/
+assets/midi/*
+!assets/midi/Kibou no Uta.mid

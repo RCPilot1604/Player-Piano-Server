@@ -1,13 +1,15 @@
-# System architecture on `branch-websocket-fix`
+# Player Piano Server architecture
 
-This branch contains an early standalone Angular 19 browser client in `ui/`. Its branch-tip change disables SSR in the Angular build. A prerender route definition and SSR script remain in the tree. The repository includes a root `db.json` and NestJS dependency manifests. A server entry point, controllers, gateway and playback implementation are absent from the branch.
+Branch `branch-websocket-fix` uses the Angular browser client and a NestJS backend in `server/`. The server owns the selected song, playback state and volume. The ESP32 owns playback deadlines and actuator output.
 
-| Module | Responsibility |
+| Boundary | Behavior |
 | --- | --- |
-| `ui/src/main.ts`, `app.config.ts`, `app.routes.ts`, `app.component.*` | Bootstrap the standalone browser shell with HTTP, Angular Material and a shared `ngx-socket-io` connection. The route table is empty. The root mounts the song list. |
-| `song-list/`, `song/`, `song-entry.ts` | Load and display songs, keep the local song selection, launch the upload dialog and expose an inline category form. The search/category controls are placeholders. Selecting a row emits `loadMidi` with the song's `midiPath` string. |
-| `add-song-dialog/` | Collect title, composer, category and MIDI file. Validate the extension, submit multipart form data and notify the list to reload after success. |
-| `songs.service.ts`, `categories.service.ts` | Use `http://localhost:3000/api/crud` for get, multipart post and delete by ID, and `http://localhost:3000/api/categories` to retrieve category strings or add a category. |
-| `current-song/` | Render and control the locally selected song. The `ngx-socket-io` wrapper connects to `ws://localhost:1234`. The panel emits `play` and `pause`, sends the seek slider position and passes volume as a string. It consumes `timeUpdate` and keeps play state locally. `wsdata.ts` defines an envelope type unused in the active calls. |
+| Browser | The song list and player share a Socket.IO connection. The server sends a full playback snapshot on connection and on state changes. HTTP and Socket.IO default to the browser page's hostname. Optional `piano-http-url` and `piano-socket-url` meta tags override their base URLs. |
+| Library | The API serves GET/POST `/api/crud` and `/api/categories`, DELETE `/api/crud/:id`, and GET `/api/crud/:id/midi`. It stores metadata in `db.json` and MIDI files under `assets/midi/`. Playback requests select existing records. New uploads are validated and given generated file names. |
+| MIDI | `server/midi.js` builds a stable timeline for Standard MIDI Files in formats 0 and 1 using the score's tempo map. Timestamps are integer microseconds from the start of the score. Velocity zero represents Note Off. The old MIDI player is used only in a regression test. |
+| Playback | `server/playback.js` serves one piano and any number of browsers. It prebuffers 500 ms, streams to 750 ms ahead, and ends a stalled session. The device reports progress against its local clock. |
+| Firmware | The WebSocket build consumes the versioned device protocol. The network task handles Socket.IO and JSON. The playback loop owns the buffer, note command queues, and PCA9635 writes. |
 
-A browser-hosted Socket.IO client and these HTTP/socket contracts are the implementation boundary visible here. The V2 project post supplies historical context for the separate server and hardware transport. [V2 project post](https://urbanmakerkraft.com/2025/01/10/player-piano-project-v2/)
+The browser commands are `loadMidi`, `play`, `pause`, `seek` (numeric percent), and `volume` (string or numeric percent). It receives `timeUpdate` (numeric percent) and `playbackState` (song, state, position, volume, device status and error). Command errors are sent as `playbackError`.
+
+See the [verification document](verification.md) for setup, the wire contract, the tested repository revisions, and the bench procedure.

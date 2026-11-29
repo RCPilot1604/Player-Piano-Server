@@ -1,0 +1,25 @@
+{
+  "name": "player-piano-server",
+  "private": true,
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "node main.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "midi-file": "1.2.4",
+    "multer": "2.5.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "socket.io": "4.8.4"
+  },
+  "devDependencies": {
+    "midi-player-js": "2.0.16",
+    "socket.io-client": "4.8.4"
+  }
+}
