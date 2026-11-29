@@ -19,10 +19,15 @@ import { PlaybackState } from '../current-song/wsdata';
 })
 export class SongListComponent {
   songs: SongEntry[] = [];
+  visibleSongs: SongEntry[] = [];
+  categories: string[] = [];
   songsService: SongsService = inject(SongsService);
   websocket: WebsocketService = inject(WebsocketService);
   playback: PlaybackState | null = null;
   error: string | null = null;
+  categoryError: string | null = null;
+  private searchQuery = '';
+  private searchMode = 'all';
   private destroyRef = inject(DestroyRef);
   dialog: MatDialog = inject(MatDialog);
   
@@ -40,6 +45,7 @@ export class SongListComponent {
   
   ngOnInit() {
     this.refreshSongs();
+    this.refreshCategories();
     this.websocket.fromEvent<PlaybackState>('playbackState')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(state => {
@@ -59,7 +65,25 @@ export class SongListComponent {
   }
   
   refreshSongs() {
-    this.songsService.getSong().subscribe(data => this.songs = data);
+    this.songsService.getSong().subscribe(data => {
+      this.songs = data;
+      this.search(this.searchQuery, this.searchMode);
+    });
+  }
+
+  refreshCategories() {
+    this.categoryService.getCategories().subscribe(data => this.categories = data);
+  }
+
+  search(query: string, mode: string) {
+    this.searchQuery = query.trim().toLowerCase();
+    this.searchMode = mode;
+    this.visibleSongs = this.songs.filter(song => {
+      if (mode.startsWith('category:') && song.category !== mode.slice('category:'.length)) return false;
+      const fields = mode === 'title' ? [song.title] : mode === 'composer' ? [song.composer] :
+        [song.title, song.composer, song.category];
+      return fields.some(field => field.toLowerCase().includes(this.searchQuery));
+    });
   }
   deleteSong(id: number) {
     this.songsService.deleteSong(id).subscribe(() => this.refreshSongs());
@@ -81,8 +105,15 @@ export class SongListComponent {
 
   addNewCategory(): void {
     const category = this.newCategoryForm.value.category ?? '';
-    this.categoryService.addCategory(category).subscribe(() => {
-      this.newCategoryForm.reset();
+    this.categoryService.addCategory(category).subscribe({
+      next: () => {
+        this.categoryError = null;
+        this.newCategoryForm.reset();
+        this.refreshCategories();
+      },
+      error: response => {
+        this.categoryError = response.error?.message ?? 'Unable to add the category.';
+      },
     });
   }
 }

@@ -72,3 +72,14 @@ Tested on 29 November 2026, Asia/Singapore. This document records the two code c
 | Resume after seek | 3.32 ms | approximately 284 ms |
 
 The zero-rest chord spread was 1.76 ms. Startup used a Socket.IO test client on the server host and midpoint clock calibration, with a 42.67 ms probe RTT for the zero-rest trial. These values pass the provisional 5 ms and 750 ms gates. Rapid repeats exercise the existing mechanical scheduling rules. The firmware recorded two onset markers from three input strikes in that fixture and a zero final output for the key.
+
+## Live browser and ESP32 follow-up
+
+On 30 November 2026 (Singapore time), automated desktop and mobile-sized Chrome sessions drove the served Angular UI, a LAN-bound backend with a disposable library, and the real ESP32 on COM3 running the trace build from firmware revision `83e4ea1`. Actuator playback on the physical piano remains the release gate.
+
+- Created a category, rejected a duplicate with a visible error, cancelled an upload, rejected an invalid extension and malformed MIDI, retried with valid MIDI, and verified the download link.
+- Verified title, composer and category filters. Wired the previously inactive search form and added Angular regression coverage. The production build and all five ChromeHeadless tests passed. The existing bundle-size budget still reports a warning.
+- Verified shared song selection, Play and Pause across clients, seek to 65%, volume synchronization, browser reload recovery, natural completion, and mute. The browser reported a server disconnect and reconnected along with the ESP32 after restart. The normal song library was restored.
+- ESP32 sessions 4, 5 and 6 received all 21 dispatched batches with no dropped trace rows. The paused session ended with zero output for all 16 touched keys. The resumed session began with score time 3,368,750 µs, after the seek point, and ended at zero for all 16 touched keys. Muted playback scheduled eight events and emitted no positive PWM markers.
+
+Local evidence is in `%TEMP%\piano-ui-e2e` as `browser-final.log`, `reconnect.log`, `server.log`, `device.log` and `device-verification.log`. The browser and firmware checks reached software PWM-write attempts.

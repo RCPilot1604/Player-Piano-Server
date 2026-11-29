@@ -1,15 +1,18 @@
 <section>
     <div class="left-section">
-        <form>
+        <form (ngSubmit)="search(filter.value, filterMode.value)">
             <input type="text" placeholder="Search Songs" #filter>
-            <select placeholder="Category">
+            <select #filterMode aria-label="Search field or category">
                 <option value="all">All</option>
                 <option value="title">Song Title</option>
                 <option value="composer">Composer</option>
+                <optgroup *ngIf="categories.length" label="Categories">
+                    <option *ngFor="let category of categories" [value]="'category:' + category">{{ category }}</option>
+                </optgroup>
             </select>
             <button type="submit">Search</button>
         </form>
-        <app-song *ngFor="let songComponent of songs" [song]="songComponent" (songClicked)="onSongClicked($event)"></app-song>
+        <app-song *ngFor="let songComponent of visibleSongs" [song]="songComponent" (songClicked)="onSongClicked($event)"></app-song>
     </div>
     <div class="right-section">
     <button (click)="openAddSongDialog()">Add Song</button>
@@ -18,6 +21,7 @@
         <input type="text" id="newCategory" formControlName="category" required>
         <button type="submit" [disabled]="!newCategoryForm.valid">Add</button>
     </form>
+    <p *ngIf="categoryError" role="alert">{{ categoryError }}</p>
     <p *ngIf="error" role="alert">{{ error }}</p>
     <app-current-song [playback]="playback"></app-current-song>
     </div>

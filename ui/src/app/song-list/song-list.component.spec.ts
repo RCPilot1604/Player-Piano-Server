@@ -35,10 +35,25 @@ describe('SongListComponent', () => {
     component = fixture.componentInstance;
     fixture.detectChanges();
     TestBed.inject(HttpTestingController).expectOne(req => req.url.endsWith('/api/crud')).flush([]);
+    TestBed.inject(HttpTestingController).expectOne(req => req.url.endsWith('/api/categories')).flush([]);
   });
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it('filters the library by title, composer and category', () => {
+    const alpha = { id: 1, title: 'Alpha', composer: 'One', category: 'Jazz', midiPath: 'alpha.mid' };
+    const beta = { id: 2, title: 'Beta', composer: 'Two', category: 'Classical', midiPath: 'beta.mid' };
+    component.songs = [alpha, beta];
+    component.search(' alp ', 'title');
+    expect(component.visibleSongs).toEqual([alpha]);
+    component.search(' TWO ', 'composer');
+    expect(component.visibleSongs).toEqual([beta]);
+    component.search('', 'category:Jazz');
+    expect(component.visibleSongs).toEqual([alpha]);
+    component.search('', 'all');
+    expect(component.visibleSongs).toEqual([alpha, beta]);
   });
 
   it('renders the server selection and sends pause for shared playback', () => {
