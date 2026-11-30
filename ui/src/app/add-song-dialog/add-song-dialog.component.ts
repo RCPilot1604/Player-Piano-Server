@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Output, OnInit } from '@angular/core';
+import { Component, EventEmitter, Output } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule} from '@angular/forms';
 import { SongsService } from '../songs.service';
 import { CategoryService } from '../categories.service';
@@ -28,13 +28,13 @@ import { MatButton } from '@angular/material/button';
       </mat-form-field>
       <mat-form-field appearance="fill">
         <mat-label>Category</mat-label>
-        <mat-select formControlName="category" id="category" (onclick)="refreshCategories()" required>
+        <mat-select formControlName="category" id="category" required>
           <mat-option *ngFor="let category of categories" [value]="category">{{category}}</mat-option>
         </mat-select>
       </mat-form-field>
       <mat-form-field appearance="fill">
         <mat-label>Composer</mat-label>
-        <input matInput formControlName="composer" id="composer">
+        <input matInput formControlName="composer" id="composer" required>
       </mat-form-field>
       <mat-toolbar id="file-upload-toolbar">
       <mat-toolbar-row id="file-upload">
@@ -42,6 +42,7 @@ import { MatButton } from '@angular/material/button';
         <div class="file-upload"> {{fileName || "No file uploaded yet."}} </div>
         <button
           mat-button
+          type="button"
           color="primary"
           class="upload-button"
           (click)="fileUpload.click()"
@@ -50,12 +51,12 @@ import { MatButton } from '@angular/material/button';
         </button>
       </mat-toolbar-row>
       <mat-toolbar-row>
-        <div *ngIf="finalError || fileError" class="error-box">{{ finalError }}</div>
+        <div *ngIf="formError || fileError" class="error-box">{{ formError || fileError }}</div>
       </mat-toolbar-row>
       </mat-toolbar>
     </mat-dialog-content>
     <mat-dialog-actions>
-      <button mat-button (click)="onCancel()">Cancel</button>
+      <button mat-button type="button" (click)="onCancel()">Cancel</button>
       <button mat-button color="primary" type="submit">Save</button>
     </mat-dialog-actions>
     </form>
@@ -74,11 +75,9 @@ export class AddSongDialogComponent {
 
   categories: string[] = [];
   fileName = '';
-  formData = new FormData(); 
   selectedFile: File | null = null;
   fileError: string | null = null;
   formError: string | null = null;
-  finalError: string | null = null;
   
   @Output() songAdded = new EventEmitter();
 
@@ -100,13 +99,14 @@ export class AddSongDialogComponent {
   }
   addNewSong(): void{
     if (this.newSongForm.valid && this.selectedFile) {
-      this.finalError = null; // Clear any previous error
-      this.formData.append('title', this.newSongForm.value.title ?? '');
-      this.formData.append('composer', this.newSongForm.value.composer ?? '');
-      this.formData.append('category', this.newSongForm.value.category ?? '');
-      this.formData.append('midiPath', this.fileName ?? '');
-      this.formData.append('midiFile', this.selectedFile);
-      this.songsService.addSong(this.formData).subscribe(() => {
+      this.formError = null; // Clear any previous error
+      const formData = new FormData();
+      formData.append('title', this.newSongForm.value.title ?? '');
+      formData.append('composer', this.newSongForm.value.composer ?? '');
+      formData.append('category', this.newSongForm.value.category ?? '');
+      formData.append('midiPath', this.fileName);
+      formData.append('midiFile', this.selectedFile);
+      this.songsService.addSong(formData).subscribe(() => {
         this.snackBar.open('Song added successfully!', 'Close', {
           duration: 3000,
         });
@@ -114,12 +114,11 @@ export class AddSongDialogComponent {
         this.dialogRef.close();
         this.fileName = ''; //reset the file name after the song is added
       }, error => {
-        this.finalError = "Error adding song: " + error;
+        this.formError = "Error adding song: " + error;
       });
       //console.table(Object.fromEntries(this.formData));
     } else {
-      if(!this.selectedFile) this.finalError = "Please upload a .mid/.midi file.";
-      else this.finalError = "Please fill out all mandatory fields.";
+      this.formError = "Please fill out all fields and upload a MIDI file.";
     }
   }
 
@@ -135,13 +134,13 @@ export class AddSongDialogComponent {
       if (fileExtension === 'mid' || fileExtension === 'midi') {
         this.fileName = file.name;
         this.selectedFile = file;
-        this.finalError = null; // Clear any previous error
+        this.fileError = null; // Clear any previous error
       } else {
-        this.finalError = 'Invalid file type. Only .mid/.midi files are allowed.';
         this.selectedFile = null;
+        this.fileName = '';
+        this.fileError = 'Invalid file type. Only .mid and .midi files are allowed.';
         input.value = '';
       }
     }
   }
 }
-

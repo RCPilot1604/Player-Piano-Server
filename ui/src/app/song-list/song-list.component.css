@@ -1,52 +1,45 @@
-  section {
-    display: flex;
-    flex-direction: row;
-  }
-  
-  .left-section {
-    flex: 1;
-    padding: 10px;
-    overflow-y: auto; /* Enable vertical scrolling */
-  }
-  
-  .right-section {
-    flex: 1;
-    padding: 10px;
-    position: sticky;
-    top: 0; /* Keep the right section fixed at the top */
-  }
-  #mobile-divider {
-    display: none;
-  }
+section {
+  display: flex;
+}
 
-  #search-bar {
-    width: 100%;
-    margin: 0px;
-    padding: 0px;
-    position: sticky;
-    top: 0;
-  }
-  #search-field{
-    width: 70%;
-  }
-  #category-field{
-    width: 30%;
-  }
+.left-section,
+.right-section {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 10px;
+  box-sizing: border-box;
+}
 
-  /* Media query for mobile view */
+.right-section {
+  overflow-wrap: anywhere;
+}
+
+.search-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.search-bar input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.playback-status {
+  min-height: 1.3em;
+  margin-block: 0.5em;
+}
+
+.mobile-divider {
+  display: none;
+}
+
 @media (max-width: 1000px) {
   section {
-    flex-direction: column-reverse; /* Change the order of the sections */
+    flex-direction: column-reverse;
   }
-  #mobile-divider {
-    display: flex;
-  }
-  .right-section{
-    height: min-content;
-  }
-  .left-section,
-  .right-section {
-    padding: 5px;
-    width: 100%;
+
+  .mobile-divider {
+    display: block;
   }
 }

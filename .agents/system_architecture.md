@@ -1,15 +1,21 @@
-# System architecture on `main`
+# Player Piano Server architecture
 
-This branch contains a standalone Angular 19 browser application in `ui/`. It uses HTTP for the song library and Socket.IO for playback. The tracked root manifest lists NestJS adapters and `midi-player-js`. The NestJS entry point, controllers, gateway, scheduler and library store are absent from the branch. The V2 post describes the intended server parsing MIDI and sending note events to the ESP32 over Socket.IO. [V2 project post](https://urbanmakerkraft.com/2025/01/10/player-piano-project-v2/)
+Branch `branch-websocket-fix` uses the Angular browser client and a NestJS backend in `server/`. The server owns the selected song, playback state and volume. The ESP32 owns playback deadlines and actuator output.
 
-| Module | Responsibility |
+| Boundary | Behavior |
 | --- | --- |
-| `ui/src/main.ts`, `app.config.ts`, `app.routes.ts` | Bootstrap the standalone app with HTTP, Material providers and a shared `ngx-socket-io` connection. The route table is empty. The Angular build is browser-only. A prerender route definition and SSR script remain in the tree. |
-| `app.component.*`, `styles/` | Material shell, menu, dialog launchers and shared theme. The root mounts the song list. |
-| `song-list/`, `song/`, `song-entry.ts` | Fetch and render the library, filter by category and case-insensitive title, and select a song. The list sends the full `SongEntry` in `loadMidi` and accepts the selected song through `loadMidiUpdate`. |
-| `add-song-dialog/`, `add-category-dialog/` | Reactive forms for multipart MIDI upload and category creation. The new-song form checks the filename extension before attaching the file. |
-| `songs.service.ts`, `categories.service.ts` | Call `/api/crud` for get, multipart post and delete by ID, and `/api/categories` for get and post. The category list is typed as strings. Both services target `http://192.168.0.226:3000`. |
-| `current-song/` | Display the selected song, play state, seek position and volume. The socket wrapper emits and subscribes through `ngx-socket-io` at `ws://192.168.0.226:1234`. |
-| `query-songs/`, `current-song/wsdata.ts` | Query toolbar prototype and socket envelope type. The rendered filter lives in the song list, and the active socket calls send their payloads directly. |
+| Browser | The song list and player share a Socket.IO connection. The server sends a full playback snapshot on connection and on state changes. HTTP and Socket.IO default to the browser page's hostname. Optional `piano-http-url` and `piano-socket-url` meta tags override their base URLs. |
+| Library | The API serves GET/POST `/api/crud` and `/api/categories`, DELETE `/api/crud/:id`, and GET `/api/crud/:id/midi`. It stores metadata in `db.json` and MIDI files under `assets/midi/`. Playback requests select existing records. New uploads are validated and given generated file names. |
+| MIDI | `server/midi.js` builds a stable timeline for Standard MIDI Files in formats 0 and 1 using the score's tempo map. Timestamps are integer microseconds from the start of the score. Velocity zero represents Note Off. The old MIDI player is used only in a regression test. |
+| Playback | `server/playback.js` serves one piano and any number of browsers. It aims to send 1.5 s before arming and keep 2 s ahead during playback, subject to the ESP32 event capacity. Refills normally advance the sent-through position by at least 250 ms. The server ends a stalled session. The device reports progress against its local clock. |
+| Firmware | The WebSocket build consumes the versioned device protocol. The network task handles Socket.IO and JSON. The playback loop owns the buffer, note command queues, and PCA9635 writes. |
 
-The browser sends `play`, `pause`, `seek` and `volume`. The current-song panel listens for `timeUpdate`, `playUpdate`, `volumeUpdate` and `seekUpdate`. Its sliders use a 0–100 range. Verify state synchronization, units and delivery to the piano against the matching deployed server.
+The browser commands are `loadMidi`, `play`, `pause`, `seek` (numeric percent), and `volume` (string or numeric percent). It receives `timeUpdate` (numeric percent) and `playbackState` (song, state, position, volume, device status and error). Command errors are sent as `playbackError`.
+
+See the [verification document](verification.md) for setup, the wire contract, the tested repository revisions, and the bench procedure.
+
+## Falling-note visualization
+
+The renderer uses the score schedule passed to the WebSocket batch sender. `GET /api/visualization/tiles/:revision` returns `{revision, tiles}` for the current score. Each tile carries `note`, `startMs`, `endMs`, `velocity` and `track`. The transport schedule omits track metadata, so these tiles use track 0. Replacing or unloading the score invalidates the previous revision.
+
+The additive `playbackState.visualization` contains `revision`, `positionMs`, `durationMs`, `startMs`, `epoch` and `playing`. Playing snapshots also carry `throughMs`, the sent-through score position. Tile motion starts when the ESP32 reports `playing`. The canvas and seek slider share one forward-moving browser clock. It corrects its rate between snapshots up to the sent-through position and resets on a new epoch. On a delayed progress report the server can extend the buffer from up to 500 ms of estimated advance, within the device queue capacity. The 1.5 s device timeout still requires a real progress report. New firmware includes its accepted batch sequence and score horizon in status reports for diagnosis. An ESP32 fault can distinguish an exhausted buffer from a missed note deadline. The two canvases share 88-key geometry, horizontal scrolling and a backing store sized for the device pixel ratio. Tile zoom changes the vertical time scale.

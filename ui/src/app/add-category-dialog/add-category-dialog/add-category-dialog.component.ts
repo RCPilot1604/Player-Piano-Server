@@ -24,7 +24,7 @@ import { MatButton } from '@angular/material/button';
       </mat-form-field>
     </mat-dialog-content>
     <mat-dialog-actions>
-      <button mat-button (click)="onCancel()">Cancel</button>
+      <button mat-button type="button" (click)="onCancel()">Cancel</button>
       <button mat-button color="primary" type="submit" [disabled]=!newCategoryForm.valid>Save</button>
     </mat-dialog-actions>
     </form>
@@ -41,12 +41,14 @@ export class AddCategoryDialogComponent {
   );
   addNewCategory(): void {
     const category = this.newCategoryForm.value.category ?? '';
-    this.categoryService.addCategory(category).subscribe(() => {
-      this.newCategoryForm.reset();
-      this.dialogRef.close();
-      let snackBarRef = this._snackBar.open('Category added successfully', 'Close', {
-        duration: 3000,
-      });
+    this.categoryService.addCategory(category).subscribe({
+      next: () => {
+        this.dialogRef.close(true);
+        this._snackBar.open('Category added successfully', 'Close', { duration: 3000 });
+      },
+      error: response => {
+        this._snackBar.open(response.error?.message ?? 'Unable to add the category.', 'Close');
+      },
     });
   }
 

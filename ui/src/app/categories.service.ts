@@ -1,12 +1,13 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { serverUrl } from './server-url';
 
 @Injectable({
   providedIn: 'root'
 })
 export class CategoryService {
-  private apiUrl = 'http://192.168.0.226:3000/api/categories';
+  private apiUrl = `${serverUrl('http')}/api/categories`;
 
   constructor(private http: HttpClient) {}
 
