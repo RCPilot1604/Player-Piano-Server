@@ -147,3 +147,19 @@ The controlled TCP relay paused reads on the downstream TCP leg immediately afte
 ## Follow-up link stress and firmware sender
 
 Paired COM3 and server traces localized large report gaps to the socket path. Firmware 747abf5 adds the queue and socket-write timestamps. Firmware a51950b sends the complete Socket.IO event as a WebSocket text frame. Four A/B runs and a fifth full-volume timestamped run completed the original score. The live server remains on the bounded-buffer fix in 94966a3. See the [timestamped latency investigation](../2026-11-30_224441_latency_investigation_findings.md) for the exact metrics, capture paths and remaining attribution limits.
+
+## Main integration and final stress test
+
+On 30 November 2026, HTTPS pulls verified server main at 60f84bd and branch-websocket-fix at 7418d43 before integration. Server merge c49d8e7 preserves main's Material toolbar and library dialogs and uses the tested WebSocket playback implementation. A fresh installation starts with an empty library and creates local data on the first write. The local runtime library was restored from a verified copy after switching branches. Both firmware and server main were current before integration. Neither pulled main contained the in-progress Actions workflows at the time of this test.
+
+The server test tree was f61bfee5ad393679aad2b54deb0174ace9ceeb53. It matches the c49d8e7 merge tree. The paired firmware is a51950b, reflashed and verified by esptool on COM3. All 14 Node and 10 ChromeHeadless tests passed, along with a separate Chrome smoke test of fresh library initialization, category creation, MIDI upload, filtering and selection. All three PlatformIO builds passed. Angular production build passed with its bundle warning. The integrated Material UI bundle was 751.35 kB against the existing 512 kB warning threshold.
+
+| Hardware trial | Result |
+| --- | --- |
+| Original 86.787 s score | Four bidirectional holds of 950–1,100 ms. The ESP32 accepted all 282 batches and scheduled all 1,396 events. Positive PWM marker p95 absolute deadline error was 1.421 ms. Chrome Play to first marker was approximately 217 ms. |
+| Dense 44 s tempo-change fixture, two runs | Four bidirectional holds per run. The ESP32 accepted all 289 batches and scheduled all 6,383 events each time. Positive PWM marker p95 was 4.973 ms and 4.975 ms, close to the provisional 5 ms limit. Chrome Play to first marker was approximately 242 ms and 267 ms. |
+| 2.1 s downstream hold | Firmware watchdog stopped the session and all recorded outputs returned to zero. No late arrivals revived the session. |
+
+Two Chrome clients covered desktop and a 390 px layout at DPR 2. The mobile client reloaded during playback and recovered the shared state. Both clients exercised pause, seek and resume. There was no backward playhead motion. The longest sampled flat interval was 50.2 ms and canvas bounds stayed fixed. All completed playback sessions ended with zero recorded PWM on every touched key. The tests measured controller output markers with actuator power off.
+
+TShark 4.6.10 captured the ESP32 playback TCP flow through Npcap on Ethernet. It decoded and matched 1,354 device progress frames across the original score, first dense run and watchdog scenario. In the largest original-score gap, frames reached the host 389.31 ms apart although the ESP32 finished its writes 101.53 ms apart. Wireshark flagged one host-side TCP retransmission in that window. This locates the additional 287.78 ms before host packet capture for that interval. It does not identify the underlying Wi-Fi or access-point cause. No TCP zero-window markers were flagged in the three captures. Timing evidence and the scoped packet capture are in the local Windows temporary directory piano-websocket-release. The packet capture is local bench evidence.
