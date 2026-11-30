@@ -122,3 +122,24 @@ A replay of the same MIDI schedule in a simulated device completed with regular 
 After the backend restarted at ce5f869, the same muted replay stopped again. The server reported “Piano stopped reporting playback” while the ESP32 remained registered. The last directly reported position visible in the snapshot series was approximately 0.70 s. The following buffer-refill snapshots advanced the estimate to 1.31 s, and the paused snapshot was at 1.95 s. The replay restored the prior paused position and volume. COM3 again produced no trace rows. Capture: local temporary directory piano-updated-stall-220412.
 
 The follow-up diagnostics under PIANO_TRACE=1 emit deviceStatusAccepted, deviceStatusRejected and deviceProgressTimeout alongside batchDispatch. These records distinguish no incoming report from reports the server rejected. Compare the last accepted position, sent-through position and report gap with any firmware trace. The 12 server tests passed, including rejection and timeout diagnostics. The restarted hardware replay preceded this additional instrumentation.
+
+## Root-cause replay on COM3
+
+On 30 November 2026 the original 86.787 s, 1,396-event score was copied into a disposable library. The trace firmware was reflashed with esptool's upload verification on COM3. The original firmware revision 83e4ea1 and server 1120b66 completed three muted baseline replays on the LAN, with all 2,576 dispatched batches received and all 4,188 scheduled events recorded. The longest observed report gap across those runs was 415 ms. This did not reproduce the original stall under ordinary conditions after reflash.
+
+Paired diagnostics f15ee00 (firmware) and 00728be (server) distinguish batches received by the network task from batches accepted by the scheduler. With a bench TCP relay holding server-to-device traffic for 950 ms about 3 s into the same score, the ESP32 stopped at score time 3,751,082 µs. It had accepted through 3,751,045 µs and identified the fault as buffer exhaustion. The next batch reached its network task after the fault. The server had already dispatched through 4,451,251 µs. This proves that dispatch alone does not keep the device buffer full. The injected delay reproduced the buffer-exhaustion mechanism. The source of the intermittent delay in the original uninstrumented run has not been established.
+
+Server 94966a3 increases the startup target from 500 ms to 1.5 s and the refill target from 750 ms to 2 s. It coalesces small advances into 250 ms refills, sends the final watermark promptly, and limits outstanding MIDI events to the ESP32's 1,024-event queue. The firmware's 500 ms minimum and 1.5 s watchdog are unchanged. The browser protocol and device protocol remain v1.
+
+### Hardware verification of the fix
+
+The tested pair is server 94966a3 on branch-websocket-fix and firmware f15ee00 on codex/websocket-playback. Esptool verified the trace firmware on COM3. The user confirmed actuator power was disconnected. Full-volume tests exercised firmware PWM output markers.
+
+| Trial | Result |
+| --- | --- |
+| Three full-volume replays with 950 ms server-to-ESP32 delay | All three reached 86,786.71 ms. Each accepted all 284 batches, scheduled all 1,396 events, and ended with zero recorded PWM for every touched key. Positive PWM marker p95 absolute deadline error was 1.53–1.56 ms. No serial trace rows were dropped. |
+| Production Angular in Chrome, same hardware and score, 950 ms delay in both directions | Playback finished. The largest gap in accepted device progress was 962 ms. Across 1,741 browser samples there was no backward playhead motion and the longest flat interval during playback was 50.3 ms. The canvas bounds stayed fixed. Pause, seek and resume passed. First PWM marker followed Play by about 237 ms, estimated from the closest low-RTT clock probe. |
+| 2.1 s server-to-ESP32 outage at full volume | The ESP32 stopped with “Piano heartbeat timed out” and all observed outputs were released. Late arrivals did not revive the old session. |
+| Regression and build suites | All 14 Node tests, all 10 ChromeHeadless tests, native C++ buffer tests, Angular production build and PlatformIO BLE, WebSocket and WebSocket-trace builds passed. The Angular production build retains its existing bundle warning. |
+
+The controlled TCP relay paused reads on the downstream TCP leg immediately after the first progress snapshot at or after 3 s. The Chrome trial paused both relay legs. The relay and log captures are local in the Windows temporary directory piano-rca-20261130. Relevant trial folders are baseline, baseline-delay, candidate-delay, chrome-bidirectional and candidate-long-outage. Each records the server event stream, filtered COM3 trace, playback snapshots, and the terminal result. The Chrome trial also records sampled slider positions. Actuator travel and acoustic timing were outside this power-off bench.
