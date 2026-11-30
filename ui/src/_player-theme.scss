@@ -1,29 +1,29 @@
 @use '@angular/material' as mat;
 
 @mixin player-theme {
-  --page: light-dark(#edf2f8, #111821);
-  --panel: light-dark(#fff, #1a2430);
-  --field: light-dark(#f7f9fc, #131d27);
-  --ink: light-dark(#182637, #eef4fa);
-  --muted: light-dark(#465b71, #b5c7d8);
-  --line: light-dark(#c5d0dd, #40546a);
-  --hover: light-dark(#e7f0fa, #24394d);
+  --page: light-dark(#f2e9df, #201813);
+  --panel: light-dark(#fffaf3, #2e221b);
+  --field: light-dark(#f8efe4, #251c16);
+  --ink: light-dark(#39251d, #fff1e2);
+  --muted: light-dark(#6b4939, #ddbea9);
+  --line: light-dark(#d8c3b0, #695043);
+  --hover: light-dark(#f4e0ca, #49342a);
   --accent: var(--mat-sys-primary);
   --on-accent: var(--mat-sys-on-primary);
   --danger: var(--mat-sys-error);
-  --panel-radius: 1.25rem;
-  --control-radius: 0.65rem;
-  --panel-shadow: 0 8px 25px light-dark(#24385912, #0004);
-  --heading-font: system-ui, sans-serif;
-  --workspace-width: 100rem;
-  --stage-top: #121d2d;
-  --stage-bottom: #1c3048;
-  --stage-line: #9bc9f52b;
-  --stage-strike: #91c9ff;
-  --lead-tile: #58d6db;
+  --panel-radius: 1rem;
+  --control-radius: 0.4rem;
+  --panel-shadow: 0 10px 30px light-dark(#60402220, #0005);
+  --heading-font: Georgia, serif;
+  --workspace-width: 94rem;
+  --stage-top: #261717;
+  --stage-bottom: #473129;
+  --stage-line: #edc69f36;
+  --stage-strike: #f5bf86;
+  --lead-tile: #f0af6f;
 
   @include mat.theme((
-    color: mat.$azure-palette,
-    typography: (plain-family: (system-ui, sans-serif), brand-family: (system-ui, sans-serif))
+    color: mat.$orange-palette,
+    typography: (plain-family: (system-ui, sans-serif), brand-family: (Georgia, serif))
   ));
 }
