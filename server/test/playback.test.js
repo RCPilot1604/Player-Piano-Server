@@ -58,17 +58,22 @@ test('no heartbeat progress stops a session and disconnect clears the device', a
   assert.equal(playback.snapshot().deviceConnected, false);
 });
 
-test('keeps a bounded buffer through delayed progress and still stops at the device timeout', async () => {
+test('keeps a bounded buffer through delayed progress and diagnoses the device timeout', async t => {
   let now = 0;
   const sent = [];
   const piano = { emit(name, payload) { sent.push({ name, ...payload }); } };
   const playback = new Playback({
     load: async () => ({ song: { title: 'Fixture' }, events: [[800_000, 60, 80]], durationUs: 3_000_000 }),
   }, () => {}, () => now);
+  const trace = t.mock.method(playback, 'traceDevice');
   playback.attach(piano);
   await playback.load('fixture.mid');
   playback.play();
+  playback.deviceStatus(piano, { v: 1, id: 1, state: 'playing', positionUs: 510_000 });
+  assert.equal(trace.mock.calls[0].arguments[0], 'deviceStatusRejected');
+  assert.equal(playback.snapshot().state, 'buffering');
   playback.deviceStatus(piano, { v: 1, id: 1, state: 'playing', positionUs: 0 });
+  assert.equal(trace.mock.calls[1].arguments[0], 'deviceStatusAccepted');
   assert.equal(playback.snapshot().visualization.throughMs, 750);
 
   for (now of [250, 500, 750, 1000, 1250]) playback.tick();
@@ -79,4 +84,7 @@ test('keeps a bounded buffer through delayed progress and still stops at the dev
   playback.tick();
   assert.equal(sent.at(-1).name, 'pianoStop');
   assert.equal(playback.snapshot().error, 'Piano stopped reporting playback');
+  assert.deepEqual(trace.mock.calls.at(-1).arguments, ['deviceProgressTimeout', {
+    state: 'playing', lastReportedUs: 0, throughUs: 1_250_000, gapMs: 1500,
+  }]);
 });

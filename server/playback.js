@@ -28,6 +28,13 @@ class Playback {
     this.visualizationEpoch = 0;
   }
 
+  traceDevice(event, fields) {
+    if (process.env.PIANO_TRACE !== '1') return;
+    console.log(JSON.stringify({
+      event, id: this.session.id, serverUs: Math.round(this.clock() * 1000), ...fields,
+    }));
+  }
+
   position() {
     if (this.session?.state !== 'playing') return this.positionUs;
     const estimate = this.positionUs + Math.max(0, this.clock() - this.session.updatedAt) * 1_000;
@@ -222,19 +229,39 @@ class Playback {
 
   deviceStatus(socket, status) {
     const session = this.session;
-    if (socket !== this.device || !session || status?.v !== VERSION || status.id !== session.id) return;
-    if (status.state === 'fault') {
+    if (socket !== this.device || !session) return;
+    if (status?.v !== VERSION || status.id !== session.id) {
+      this.traceDevice('deviceStatusRejected', {
+        cause: status?.v !== VERSION ? 'protocol' : 'session',
+        reportedId: Number.isSafeInteger(status?.id) ? status.id : null,
+      });
+      return;
+    }
+    const { state, positionUs } = status;
+    const traceFields = {
+      state: ['fault', 'ended', 'armed', 'playing'].includes(state) ? state : 'unknown',
+      reportedUs: Number.isSafeInteger(positionUs) ? positionUs : null,
+      previousUs: this.positionUs,
+      throughUs: session.throughUs,
+      gapMs: Math.round(this.clock() - session.updatedAt),
+    };
+    if (state === 'fault') {
+      this.traceDevice('deviceStatusAccepted', traceFields);
       this.stop(typeof status.reason === 'string' ? status.reason.slice(0, 100) : 'Piano stopped');
-    } else if (status.state === 'ended') {
+    } else if (state === 'ended') {
+      this.traceDevice('deviceStatusAccepted', traceFields);
       this.session = null;
       this.positionUs = this.score.durationUs;
-    } else if (status.state === 'armed' || status.state === 'playing') {
-      if (!Number.isSafeInteger(status.positionUs) || status.positionUs < this.positionUs ||
-          status.positionUs > session.throughUs) return;
-      if (session.state === 'playing' && status.state === 'armed') return;
-      session.state = status.state;
+    } else if (state === 'armed' || state === 'playing') {
+      if (!Number.isSafeInteger(positionUs) || positionUs < this.positionUs ||
+          positionUs > session.throughUs || (session.state === 'playing' && state === 'armed')) {
+        this.traceDevice('deviceStatusRejected', traceFields);
+        return;
+      }
+      this.traceDevice('deviceStatusAccepted', traceFields);
+      session.state = state;
       session.updatedAt = this.clock();
-      this.positionUs = status.positionUs;
+      this.positionUs = positionUs;
       if (session.state === 'playing') {
         const events = this.score.events;
         while (session.confirmedEvent < session.nextEvent && events[session.confirmedEvent][0] < this.positionUs) {
@@ -243,6 +270,7 @@ class Playback {
         this.fill(this.positionUs + TARGET_US);
       }
     } else {
+      this.traceDevice('deviceStatusRejected', traceFields);
       return;
     }
     this.publish();
@@ -253,6 +281,10 @@ class Playback {
     if (!session) return;
     const now = this.clock();
     if (now - session.updatedAt >= DEVICE_TIMEOUT_MS) {
+      this.traceDevice('deviceProgressTimeout', {
+        state: session.state, lastReportedUs: this.positionUs, throughUs: session.throughUs,
+        gapMs: Math.round(now - session.updatedAt),
+      });
       this.stop('Piano stopped reporting playback');
       this.publish();
     } else if (now - session.heartbeatAt >= HEARTBEAT_MS) {

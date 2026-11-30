@@ -110,3 +110,15 @@ On 30 November 2026 the running localhost backend showed a connected ESP32 and a
 - On Node.js 22, the server suite passed 12 tests, including bounded buffer refill during late progress reports and the device timeout. Angular production build and all 10 ChromeHeadless tests passed. The build still warns about the existing bundle budget.
 - The built UI ran against a disposable backend and Socket.IO piano in Chrome at 390 px and DPR 2. Tile loading and the timeout message kept the canvas at the same dimensions and position. Both canvas and position slider advanced across a 420 ms gap. A late position report caused no backward movement. Pause, seek and the hard timeout passed.
 - This verification left the user's live playback services in place. The updated server's behavior during the original hardware session remains unverified.
+
+## Live replay of the reported stop
+
+On 30 November 2026 the live backend still served a playback snapshot without the sent-through watermark added in ce5f869. It showed the 86.79 s score paused at 18.66 s with “Piano stopped reporting playback.” Analysis of the score found 1,396 events, with at most 26 in any 750 ms window and 40 in any 1,250 ms window.
+
+A muted replay on that same live backend and ESP32 reproduced a device-reported “Piano playback underrun” near 0.80 s. The server delivered nine playing snapshots. The longest gap was 542 ms, followed by two position reports less than one millisecond apart. The ESP32 stayed registered. COM3 produced no serial trace markers. The original position and volume were restored without restarting either service. Timing evidence is in the local temporary directory piano-live-stall-220218.
+
+A replay of the same MIDI schedule in a simulated device completed with regular progress on both revisions. With an 850 ms reporting gap the old revision ran out of buffered score and ce5f869 completed. A 1,500 ms reporting gap exhausted both revisions before recovery. The simulator models delayed reports and prompt delivery of outbound batches. The mitigation still needs a live test on this device.
+
+After the backend restarted at ce5f869, the same muted replay stopped again. The server reported “Piano stopped reporting playback” while the ESP32 remained registered. The last directly reported position visible in the snapshot series was approximately 0.70 s. The following buffer-refill snapshots advanced the estimate to 1.31 s, and the paused snapshot was at 1.95 s. The replay restored the prior paused position and volume. COM3 again produced no trace rows. Capture: local temporary directory piano-updated-stall-220412.
+
+The follow-up diagnostics under PIANO_TRACE=1 emit deviceStatusAccepted, deviceStatusRejected and deviceProgressTimeout alongside batchDispatch. These records distinguish no incoming report from reports the server rejected. Compare the last accepted position, sent-through position and report gap with any firmware trace. The 12 server tests passed, including rejection and timeout diagnostics. The restarted hardware replay preceded this additional instrumentation.
