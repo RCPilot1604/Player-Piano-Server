@@ -93,3 +93,12 @@ The visualization starts from `branch-websocket-fix` at `6ce2c0f`. The browser s
 - Chrome drove the built UI against an isolated backend and a simulated Socket.IO piano. Checked initial tiles, the arming guard, scheduled key highlights, pause, seek, Tile zoom, narrow viewport scrolling at DPR 2, reload and device disconnect.
 - A 60,000-tile score matched the full visible-window scan across 500 Chrome samples. The busiest window returned 192 tiles. Indexed lookup p95 was below Chrome's timer resolution versus 0.5 ms for the full scan. This measures lookup CPU time.
 - The prior ESP32 bench evidence above covers firmware timing. Canvas-to-output alignment on the ESP32 and physical piano remains unmeasured for the new viewer.
+
+## ESP32 visualization follow-up
+
+On 30 November 2026, Chrome served the production Angular build from server commit e137356 and drove a disposable library through the real ESP32 over Socket.IO. COM3 was open for the serial capture. The fixture ran at volume zero.
+
+- The ESP32 registered, returned 18 playing snapshots and reported natural end. Chrome highlighted and cleared all three fixture notes. Play, pause and seek to 70% passed.
+- Chrome highlighted pitches 60 and 64 at the same sampled frame. The three highlights appeared approximately 19.5–20.2 ms after the crossing times estimated from the nearest device-backed playback snapshots. This estimate includes browser sampling and socket timing. It has no synchronized serial reference.
+- The server dispatched 12 batches for the first session. COM3 returned no trace rows during this run, so batch receipt and canvas-to-PWM timing remain unverified. The muted fixture did not test key travel or audible playback.
+- The normal library and prior control state were restored. The ESP32 reconnected. Capture files are in the local temporary directory piano-tile-hardware-091639 as browser.json, device-progress.json and server.json.
