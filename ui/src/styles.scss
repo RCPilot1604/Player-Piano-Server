@@ -1,0 +1,118 @@
+@use '@angular/material' as mat;
+@use './player-theme' as player;
+
+@include mat.core();
+
+:root {
+  color-scheme: light dark;
+  @include player.player-theme;
+}
+
+:root[data-appearance='light'] { color-scheme: light; }
+:root[data-appearance='dark'] { color-scheme: dark; }
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-block-size: 100vh;
+  background: var(--page);
+  color: var(--ink);
+  font: 400 1rem/1.45 system-ui, sans-serif;
+}
+
+h1, h2, h3, p { overflow-wrap: anywhere; }
+a { color: var(--accent); text-underline-offset: 0.2em; }
+
+button, input, select { font: inherit; }
+
+button, input:not([type='range']), select {
+  min-block-size: 2.75rem;
+  min-inline-size: 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--field);
+  color: var(--ink);
+}
+
+button {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+button:enabled:hover, input::file-selector-button:hover { background: var(--hover); }
+button:disabled { cursor: default; opacity: 0.55; }
+
+button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+button.primary:enabled:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--on-accent));
+}
+
+select {
+  appearance: none;
+  padding-inline-end: 2rem;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 0.9rem center, right 0.58rem center;
+  background-size: 0.32rem 0.32rem;
+  background-repeat: no-repeat;
+}
+
+input[type='range'] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--panel);
+  box-shadow: var(--panel-shadow);
+}
+
+.error { color: var(--danger); }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.library-dialog {
+  padding: clamp(1rem, 3vw, 1.55rem);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.library-dialog h2 { margin: 0 0 1rem; font: 650 1.4rem/1.2 var(--heading-font); }
+.library-dialog form { display: grid; gap: 0.45rem; }
+.library-dialog label { margin-top: 0.35rem; font-size: 0.875rem; font-weight: 650; }
+.library-dialog input, .library-dialog select { width: 100%; }
+.library-dialog .error { margin: 0.3rem 0 0; }
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-block-start: 0.75rem;
+}

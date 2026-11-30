@@ -1,0 +1,20 @@
+:host { display: block; }
+
+button {
+  display: grid;
+  gap: 0.15rem;
+  inline-size: 100%;
+  min-block-size: 3.6rem;
+  padding: 0.65rem 0.8rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--hover);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.song-title { font-weight: 650; }
+.song-meta { color: var(--muted); font-size: 0.875rem; font-weight: 400; }

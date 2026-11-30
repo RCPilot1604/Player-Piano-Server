@@ -1,31 +1,45 @@
-@import 'styles/custom-theme.css';
-.logo {
-    display: inline-flex;
-    align-items: center;
+.app-shell {
+  width: min(100%, var(--workspace-width));
+  margin-inline: auto;
+  padding: 0 clamp(0.75rem, 2.6vw, 2.5rem) 2rem;
 }
-.header{
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 10px 20px;
-    background-color: #d0d1da;
+
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding-block: clamp(0.9rem, 2.2vw, 1.65rem);
 }
-h2 {
-    margin: 0;
-    padding: 0;
-    font-size: 30px;
+
+h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0;
+  font-family: var(--heading-font);
+  font-size: clamp(1.2rem, 3vw, 1.9rem);
+  line-height: 1.12;
+  letter-spacing: -0.035em;
 }
-#side-menu{
-    font-size: 24px;
+
+.brand-mark {
+  inline-size: 2.05rem;
+  block-size: 2.05rem;
+  border-radius: var(--control-radius);
+  background:
+    linear-gradient(to bottom, transparent 55%, var(--accent) 55%) center / 100% 100%,
+    linear-gradient(to right, var(--on-accent) 50%, transparent 50%) center / 0.32rem 0.85rem repeat-x,
+    var(--accent);
+  border: 0.35rem solid var(--accent);
 }
-#piano-icon{
-    margin-right: 1px;
-    font-size: 48px; /* Adjust the size as needed */
-    width: 48px;     /* Adjust the width as needed */
-    height: 48px;    /* Adjust the height as needed */
-}
-@media (max-width: 550px) {
-    #name{
-        display: none;
-    }
+
+.appearance {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 650;
 }
