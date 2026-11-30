@@ -143,3 +143,7 @@ The tested pair is server 94966a3 on branch-websocket-fix and firmware f15ee00 o
 | Regression and build suites | All 14 Node tests, all 10 ChromeHeadless tests, native C++ buffer tests, Angular production build and PlatformIO BLE, WebSocket and WebSocket-trace builds passed. The Angular production build retains its existing bundle warning. |
 
 The controlled TCP relay paused reads on the downstream TCP leg immediately after the first progress snapshot at or after 3 s. The Chrome trial paused both relay legs. The relay and log captures are local in the Windows temporary directory piano-rca-20261130. Relevant trial folders are baseline, baseline-delay, candidate-delay, chrome-bidirectional and candidate-long-outage. Each records the server event stream, filtered COM3 trace, playback snapshots, and the terminal result. The Chrome trial also records sampled slider positions. Actuator travel and acoustic timing were outside this power-off bench.
+
+## Follow-up link stress and firmware sender
+
+Paired COM3 and server traces localized large report gaps to the socket path. Firmware 747abf5 adds the queue and socket-write timestamps. Firmware a51950b sends the complete Socket.IO event as a WebSocket text frame. Four A/B runs and a fifth full-volume timestamped run completed the original score. The live server remains on the bounded-buffer fix in 94966a3. See the [timestamped latency investigation](../2026-11-30_224441_latency_investigation_findings.md) for the exact metrics, capture paths and remaining attribution limits.
