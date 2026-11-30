@@ -13,6 +13,7 @@ export interface VisualizationState {
   startMs: number;
   epoch: number;
   playing: boolean;
+  throughMs?: number;
 }
 
 export const colors = ['#57bf91', '#5db7e9', '#ecb66f', '#a99ae9', '#ec8194', '#71cbd0'];
@@ -68,28 +69,34 @@ export class TileIndex {
 export class PlaybackClock {
   private state: VisualizationState | null = null;
   private receivedAt = 0;
-  private correction = 0;
+  private position = 0;
+  private rate = 1;
 
   update(state: VisualizationState | null, now: number) {
     const previous = this.state;
     const before = this.at(now);
     const continuous = previous?.playing && state?.playing &&
-      previous.revision === state.revision && previous.epoch === state.epoch &&
-      now - this.receivedAt <= 250;
-    const difference = before - (state?.positionMs ?? 0);
-    this.correction = continuous && Math.abs(difference) < 100 ? difference : 0;
+      previous.revision === state.revision && previous.epoch === state.epoch;
+    const reported = state?.positionMs ?? 0;
+    this.position = continuous ? before : reported;
+    this.rate = continuous ? 1 + Math.max(-0.25, Math.min(0.5, (reported - before) / 250)) : 1;
     this.state = state;
     this.receivedAt = now;
   }
 
   at(now: number): number {
     if (!this.state) return 0;
-    const elapsed = this.state.playing ? Math.max(0, Math.min(250, now - this.receivedAt)) : 0;
-    const position = this.state.positionMs + elapsed + this.correction * (1 - elapsed / 250);
-    return Math.min(this.state.durationMs, Math.max(0, position));
+    if (!this.state.playing) return this.position;
+    return Math.min(this.limit(), this.position + Math.max(0, now - this.receivedAt) * this.rate);
   }
 
   advancing(now: number): boolean {
-    return !!this.state?.playing && now - this.receivedAt <= 250 && this.at(now) < this.state.durationMs;
+    return !!this.state?.playing && this.at(now) < this.limit();
+  }
+
+  private limit(): number {
+    const state = this.state!;
+    const through = state.throughMs ?? state.positionMs + 750;
+    return Math.min(state.durationMs, Math.max(this.position, Math.min(through, state.positionMs + 1500)));
   }
 }

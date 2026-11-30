@@ -1,13 +1,22 @@
 section {
     display: flex;
+    flex-wrap: wrap;
   }
   
   .left-section {
-    flex: 1;
+    flex: 1 1 16rem;
+    min-width: 0;
     padding: 10px;
   }
   
   .right-section {
-    flex: 1;
+    flex: 1 1 16rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding: 10px;
+  }
+
+  .playback-status {
+    min-height: 1.3em;
+    margin-block: 0.5em;
   }

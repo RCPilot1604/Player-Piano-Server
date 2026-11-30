@@ -28,10 +28,30 @@ describe('falling tile timeline', () => {
     };
     clock.update(state, 100);
     expect(clock.at(140)).toBe(60);
-    expect(clock.at(600)).toBe(270);
+    expect(clock.at(600)).toBe(520);
     clock.update({ ...state, positionMs: 5, startMs: 5, epoch: 2 }, 600);
     expect(clock.at(620)).toBe(25);
     clock.update({ ...state, playing: false, positionMs: 25, epoch: 2 }, 620);
     expect(clock.at(800)).toBe(25);
+  });
+
+  it('keeps moving through delayed reports and never jumps backwards during the same run', () => {
+    const clock = new PlaybackClock();
+    const state: VisualizationState = {
+      revision: 'a', playing: true, startMs: 0, positionMs: 0, durationMs: 3000, epoch: 1, throughMs: 750,
+    };
+    clock.update(state, 0);
+    expect(clock.at(450)).toBe(450);
+    clock.update({ ...state, positionMs: 290, throughMs: 1040 }, 450);
+    expect(clock.at(450)).toBe(450);
+    expect(clock.at(550)).toBe(525);
+    expect(clock.at(1800)).toBe(1040);
+    expect(clock.advancing(1800)).toBeFalse();
+
+    clock.update({ ...state, positionMs: 1350, throughMs: 2100 }, 1800);
+    expect(clock.at(1800)).toBe(1040);
+    expect(clock.at(1900)).toBeGreaterThan(1140);
+    clock.update({ ...state, positionMs: 700, playing: false }, 1900);
+    expect(clock.at(2200)).toBe(700);
   });
 });

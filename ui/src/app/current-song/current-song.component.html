@@ -7,7 +7,7 @@
   </button>
   <label>
     Position
-    <input #position type="range" min="0" max="100" [value]="playback?.position ?? 0"
+    <input #position type="range" min="0" max="100" step="any" [value]="playback?.visualization ? 0 : playback?.position ?? 0"
       (change)="seekTo(position.value)">
   </label>
   <label>

@@ -1,4 +1,4 @@
-import { Component, Input, inject } from '@angular/core';
+import { Component, ElementRef, Input, ViewChild, inject } from '@angular/core';
 import { NgIf } from '@angular/common';
 import { WebsocketService } from './websocket.service';
 import { PlaybackState } from './wsdata';
@@ -13,6 +13,7 @@ import { SongsService } from '../songs.service';
 })
 export class CurrentSongComponent {
   @Input() playback: PlaybackState | null = null;
+  @ViewChild('position') private position?: ElementRef<HTMLInputElement>;
   private socket = inject(WebsocketService);
   songs = inject(SongsService);
 
@@ -31,5 +32,12 @@ export class CurrentSongComponent {
 
   seekTo(position: string) {
     this.socket.emit('seek', Number(position));
+  }
+
+  showPosition(percent: number) {
+    const slider = this.position?.nativeElement;
+    if (this.playback?.visualization && slider && !slider.matches(':active')) {
+      slider.valueAsNumber = percent;
+    }
   }
 }

@@ -102,3 +102,11 @@ On 30 November 2026, Chrome served the production Angular build from server comm
 - Chrome highlighted pitches 60 and 64 at the same sampled frame. The three highlights appeared approximately 19.5–20.2 ms after the crossing times estimated from the nearest device-backed playback snapshots. This estimate includes browser sampling and socket timing. It has no synchronized serial reference.
 - The server dispatched 12 batches for the first session. COM3 returned no trace rows during this run, so batch receipt and canvas-to-PWM timing remain unverified. The muted fixture did not test key travel or audible playback.
 - The normal library and prior control state were restored. The ESP32 reconnected. Capture files are in the local temporary directory piano-tile-hardware-091639 as browser.json, device-progress.json and server.json.
+
+## Playback and canvas stability
+
+On 30 November 2026 the running localhost backend showed a connected ESP32 and a paused session with the error “Piano stopped reporting playback.” The reason for the missing device reports remains unverified on hardware.
+
+- On Node.js 22, the server suite passed 12 tests, including bounded buffer refill during late progress reports and the device timeout. Angular production build and all 10 ChromeHeadless tests passed. The build still warns about the existing bundle budget.
+- The built UI ran against a disposable backend and Socket.IO piano in Chrome at 390 px and DPR 2. Tile loading and the timeout message kept the canvas at the same dimensions and position. Both canvas and position slider advanced across a 420 ms gap. A late position report caused no backward movement. Pause, seek and the hard timeout passed.
+- This verification left the user's live playback services in place. The updated server's behavior during the original hardware session remains unverified.

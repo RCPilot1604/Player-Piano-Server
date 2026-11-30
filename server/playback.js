@@ -7,6 +7,9 @@ const PREBUFFER_US = 500_000;
 const TARGET_US = 750_000;
 const BATCH_SIZE = 32;
 const DEVICE_TIMEOUT_MS = 1_500;
+const HEARTBEAT_MS = 250;
+const MAX_UNCONFIRMED_ADVANCE_US = 500_000;
+const DEVICE_QUEUE_CAPACITY = 1024;
 
 class Playback {
   constructor(library, publish, clock = () => performance.now()) {
@@ -46,6 +49,7 @@ class Playback {
         positionMs: positionUs / 1000,
         durationMs: durationUs / 1000,
         startMs: (this.session?.startUs ?? positionUs) / 1000,
+        throughMs: (this.session?.throughUs ?? positionUs) / 1000,
         epoch: this.visualizationEpoch,
         playing: this.session?.state === 'playing',
       },
@@ -120,12 +124,14 @@ class Playback {
       }));
     }
     this.error = null;
+    const eventIndex = nextEvent === -1 ? this.score.events.length : nextEvent;
     this.session = {
       id: ++this.nextId,
       startUs: this.positionUs,
       state: 'buffering',
       sequence: 0,
-      nextEvent: nextEvent === -1 ? this.score.events.length : nextEvent,
+      nextEvent: eventIndex,
+      confirmedEvent: eventIndex,
       throughUs: this.positionUs - 1,
       updatedAt: now,
       heartbeatAt: now,
@@ -194,6 +200,15 @@ class Playback {
     this.batch(end, throughUs);
   }
 
+  fillBetweenReports() {
+    const session = this.session;
+    const maxIndex = session.confirmedEvent + DEVICE_QUEUE_CAPACITY;
+    // Do not assume the ESP32 has consumed events beyond its last report.
+    const firstOutsideCapacity = this.score.events[maxIndex]?.[0] ?? Infinity;
+    const estimate = Math.min(this.position(), this.positionUs + MAX_UNCONFIRMED_ADVANCE_US);
+    this.fill(Math.min(estimate + TARGET_US, firstOutsideCapacity - 1));
+  }
+
   batch(end, throughUs) {
     const session = this.session;
     this.send('pianoBatch', {
@@ -220,7 +235,13 @@ class Playback {
       session.state = status.state;
       session.updatedAt = this.clock();
       this.positionUs = status.positionUs;
-      if (session.state === 'playing') this.fill(this.positionUs + TARGET_US);
+      if (session.state === 'playing') {
+        const events = this.score.events;
+        while (session.confirmedEvent < session.nextEvent && events[session.confirmedEvent][0] < this.positionUs) {
+          session.confirmedEvent++;
+        }
+        this.fill(this.positionUs + TARGET_US);
+      }
     } else {
       return;
     }
@@ -234,9 +255,14 @@ class Playback {
     if (now - session.updatedAt >= DEVICE_TIMEOUT_MS) {
       this.stop('Piano stopped reporting playback');
       this.publish();
-    } else if (now - session.heartbeatAt >= 250) {
+    } else if (now - session.heartbeatAt >= HEARTBEAT_MS) {
       this.send('pianoHeartbeat');
       session.heartbeatAt = now;
+      if (session.state === 'playing' && now - session.updatedAt >= HEARTBEAT_MS) {
+        const previous = session.throughUs;
+        this.fillBetweenReports();
+        if (previous !== session.throughUs) this.publish();
+      }
     }
   }
 }

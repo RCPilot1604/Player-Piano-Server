@@ -22,7 +22,7 @@
         <button type="submit" [disabled]="!newCategoryForm.valid">Add</button>
     </form>
     <p *ngIf="categoryError" role="alert">{{ categoryError }}</p>
-    <p *ngIf="error" role="alert">{{ error }}</p>
+    <p class="playback-status" role="status">{{ error }}</p>
     <app-current-song [playback]="playback"></app-current-song>
     </div>
 </section>

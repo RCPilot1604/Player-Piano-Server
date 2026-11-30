@@ -57,3 +57,26 @@ test('no heartbeat progress stops a session and disconnect clears the device', a
   playback.detach(piano);
   assert.equal(playback.snapshot().deviceConnected, false);
 });
+
+test('keeps a bounded buffer through delayed progress and still stops at the device timeout', async () => {
+  let now = 0;
+  const sent = [];
+  const piano = { emit(name, payload) { sent.push({ name, ...payload }); } };
+  const playback = new Playback({
+    load: async () => ({ song: { title: 'Fixture' }, events: [[800_000, 60, 80]], durationUs: 3_000_000 }),
+  }, () => {}, () => now);
+  playback.attach(piano);
+  await playback.load('fixture.mid');
+  playback.play();
+  playback.deviceStatus(piano, { v: 1, id: 1, state: 'playing', positionUs: 0 });
+  assert.equal(playback.snapshot().visualization.throughMs, 750);
+
+  for (now of [250, 500, 750, 1000, 1250]) playback.tick();
+  assert.equal(playback.snapshot().visualization.throughMs, 1250);
+  assert.deepEqual(sent.flatMap(packet => packet.events ?? []), [[800_000, 60, 80]]);
+
+  now = 1500;
+  playback.tick();
+  assert.equal(sent.at(-1).name, 'pianoStop');
+  assert.equal(playback.snapshot().error, 'Piano stopped reporting playback');
+});

@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Component, ElementRef, EventEmitter, Input, NgZone, OnChanges,
   OnDestroy, AfterViewInit, Output, ViewChild, inject } from '@angular/core';
-import { Subscription } from 'rxjs';
+import { Subject, Subscription } from 'rxjs';
 import { PlaybackClock, Tile, TileIndex, VisualizationState, colors, keys } from './timeline';
 
 @Component({
@@ -13,6 +13,7 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   @Input() apiBase = '';
   @Input() state: VisualizationState | null = null;
   @Output() keyPressed = new EventEmitter<number>();
+  readonly positionFrames = new Subject<number>();
   @ViewChild('roll', { static: true }) private roll!: ElementRef<HTMLCanvasElement>;
   @ViewChild('keyboard', { static: true }) private keyboard!: ElementRef<HTMLCanvasElement>;
   @ViewChild('viewport', { static: true }) private viewport!: ElementRef<HTMLDivElement>;
@@ -86,6 +87,7 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     this.resize?.disconnect();
     this.viewport.nativeElement.removeEventListener('scroll', this.invalidate);
     if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.positionFrames.complete();
   }
 
   private invalidate = () => {
@@ -93,7 +95,10 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     this.zone.runOutsideAngular(() => {
       this.frame = requestAnimationFrame(now => {
         this.frame = null;
-        this.render(now);
+        const position = this.clock.at(now);
+        const duration = this.state?.durationMs ?? 0;
+        this.positionFrames.next(duration ? 100 * position / duration : 0);
+        this.render(now, position);
         if (this.clock.advancing(now)) this.invalidate();
       });
     });
@@ -114,19 +119,17 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     return { width, height, ctx };
   }
 
-  private render(now: number) {
+  private render(now: number, position: number) {
     const roll = this.surface(this.roll.nativeElement);
     const keyboard = this.surface(this.keyboard.nativeElement);
     if (!roll || !keyboard) return;
     const viewport = this.viewport.nativeElement;
     const left = viewport.scrollLeft;
     const right = left + viewport.clientWidth;
-    const position = this.clock.at(now);
     const scale = 0.2 * this.zoom;
     const horizon = position + roll.height / scale;
     const playing = this.clock.advancing(now);
     const start = this.state?.startMs ?? 0;
-    const colorsByKey: (string | undefined)[] = [];
 
     for (const black of [false, true]) {
       keys.forEach((key, index) => {
@@ -137,16 +140,15 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
 
         let active: Tile | undefined;
         this.index.visit(index, position, horizon, tile => {
-          if (playing && tile.startMs < start) return;
-          if (playing && tile.startMs <= position && (!active || tile.startMs >= active.startMs)) active = tile;
+          if (playing && tile.startMs >= start && tile.startMs <= position &&
+              (!active || tile.startMs >= active.startMs)) active = tile;
           const bottom = roll.height - (Math.max(position, tile.startMs) - position) * scale;
           const top = Math.max(0, roll.height - (tile.endMs - position) * scale);
           roll.ctx.globalAlpha = 0.58 + tile.velocity / 310;
           roll.ctx.fillStyle = colors[tile.track % colors.length];
           roll.ctx.fillRect(x + 1, top, Math.max(1, width - 2), Math.max(1, bottom - top));
         });
-        if (active) colorsByKey[index] = colors[active.track % colors.length];
-        keyboard.ctx.fillStyle = colorsByKey[index] ?? (black ? '#19191d' : '#f5f4f2');
+        keyboard.ctx.fillStyle = active ? colors[active.track % colors.length] : black ? '#19191d' : '#f5f4f2';
         const keyX = key.left * keyboard.width;
         const keyWidth = key.width * keyboard.width;
         const height = black ? keyboard.height * 0.62 : keyboard.height;

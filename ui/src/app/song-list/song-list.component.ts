@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject } from '@angular/core';
+import { AfterViewInit, Component, DestroyRef, ViewChild, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SongEntry } from '../song-entry';
 import { SongComponent } from '../song/song.component';
@@ -19,7 +19,9 @@ import { serverUrl } from '../server-url';
   templateUrl: './song-list.component.html',
   styleUrl: './song-list.component.css'
 })
-export class SongListComponent {
+export class SongListComponent implements AfterViewInit {
+  @ViewChild(CurrentSongComponent) private currentSong?: CurrentSongComponent;
+  @ViewChild(PianoRollComponent) private pianoRoll?: PianoRollComponent;
   readonly httpBase = serverUrl('http');
   songs: SongEntry[] = [];
   visibleSongs: SongEntry[] = [];
@@ -65,6 +67,11 @@ export class SongListComponent {
         this.error = 'Playback server disconnected.';
       });
     this.websocket.emit('getPlaybackState');
+  }
+
+  ngAfterViewInit() {
+    this.pianoRoll?.positionFrames.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(percent => this.currentSong?.showPosition(percent));
   }
   
   refreshSongs() {
