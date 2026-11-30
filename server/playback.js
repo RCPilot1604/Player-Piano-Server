@@ -3,8 +3,10 @@ const { randomUUID } = require('node:crypto');
 const { tilesFromSchedule } = require('./visualization');
 
 const VERSION = 1;
-const PREBUFFER_US = 500_000;
-const TARGET_US = 750_000;
+const MIN_PREBUFFER_US = 500_000; // Minimum required by protocol v1 firmware.
+const STARTUP_BUFFER_US = 1_500_000;
+const TARGET_US = 2_000_000;
+const REFILL_STEP_US = 250_000;
 const BATCH_SIZE = 32;
 const DEVICE_TIMEOUT_MS = 1_500;
 const HEARTBEAT_MS = 250;
@@ -122,6 +124,11 @@ class Playback {
     if (!this.device) throw new Error('Piano is disconnected');
     if (this.positionUs >= this.score.durationUs) this.positionUs = 0;
     const nextEvent = this.score.events.findIndex(event => event[0] >= this.positionUs);
+    const eventIndex = nextEvent === -1 ? this.score.events.length : nextEvent;
+    const minimumThrough = Math.min(this.score.durationUs, this.positionUs + MIN_PREBUFFER_US);
+    if (this.capacityThrough(eventIndex) < minimumThrough) {
+      throw new Error('This passage has too many notes to prebuffer on the piano');
+    }
     const now = this.clock();
     if (process.env.PIANO_TRACE === '1') {
       console.log(JSON.stringify({
@@ -131,7 +138,6 @@ class Playback {
       }));
     }
     this.error = null;
-    const eventIndex = nextEvent === -1 ? this.score.events.length : nextEvent;
     this.session = {
       id: ++this.nextId,
       startUs: this.positionUs,
@@ -145,14 +151,14 @@ class Playback {
     };
     this.visualizationEpoch++;
     this.send('pianoPrepare', { positionUs: this.positionUs, durationUs: this.score.durationUs, volume: this.volume });
-    this.fill(this.positionUs + PREBUFFER_US);
+    this.fill(this.positionUs + STARTUP_BUFFER_US, 0);
     this.send('pianoArm');
     this.publish();
   }
 
-  stop(error = null) {
+  stop(error = null, positionUs = this.position()) {
     if (this.session) {
-      this.positionUs = this.position();
+      this.positionUs = positionUs;
       this.send('pianoStop');
       this.session = null;
     }
@@ -192,10 +198,18 @@ class Playback {
     this.device?.emit(name, { v: VERSION, id: this.session.id, ...fields });
   }
 
-  fill(untilUs) {
+  capacityThrough(confirmedEvent) {
+    // Count all events that the device may still be holding, and keep chord ticks intact.
+    const firstOutsideCapacity = this.score.events[confirmedEvent + DEVICE_QUEUE_CAPACITY];
+    return firstOutsideCapacity ? firstOutsideCapacity[0] - 1 : this.score.durationUs;
+  }
+
+  fill(untilUs, minimumAdvanceUs = REFILL_STEP_US) {
     const session = this.session;
-    const throughUs = Math.min(untilUs, this.score.durationUs);
+    const throughUs = Math.min(untilUs, this.capacityThrough(session.confirmedEvent));
     if (throughUs <= session.throughUs) return;
+    if (throughUs < this.score.durationUs && throughUs - session.throughUs < minimumAdvanceUs &&
+        session.throughUs - this.position() >= MIN_PREBUFFER_US) return;
     const events = this.score.events;
     let end = session.nextEvent;
     while (end < events.length && events[end][0] <= throughUs) {
@@ -208,12 +222,8 @@ class Playback {
   }
 
   fillBetweenReports() {
-    const session = this.session;
-    const maxIndex = session.confirmedEvent + DEVICE_QUEUE_CAPACITY;
-    // Do not assume the ESP32 has consumed events beyond its last report.
-    const firstOutsideCapacity = this.score.events[maxIndex]?.[0] ?? Infinity;
     const estimate = Math.min(this.position(), this.positionUs + MAX_UNCONFIRMED_ADVANCE_US);
-    this.fill(Math.min(estimate + TARGET_US, firstOutsideCapacity - 1));
+    this.fill(estimate + TARGET_US);
   }
 
   batch(end, throughUs) {
@@ -249,7 +259,9 @@ class Playback {
     };
     if (state === 'fault') {
       this.traceDevice('deviceStatusAccepted', traceFields);
-      this.stop(typeof status.reason === 'string' ? status.reason.slice(0, 100) : 'Piano stopped');
+      const faultPosition = Number.isSafeInteger(positionUs) && positionUs >= session.startUs &&
+        positionUs <= this.score.durationUs ? positionUs : this.position();
+      this.stop(typeof status.reason === 'string' ? status.reason.slice(0, 100) : 'Piano stopped', faultPosition);
     } else if (state === 'ended') {
       this.traceDevice('deviceStatusAccepted', traceFields);
       this.session = null;
