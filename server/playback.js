@@ -243,6 +243,8 @@ class Playback {
       reportedUs: Number.isSafeInteger(positionUs) ? positionUs : null,
       previousUs: this.positionUs,
       throughUs: session.throughUs,
+      receivedThroughUs: Number.isSafeInteger(status.receivedThroughUs) ? status.receivedThroughUs : null,
+      nextSequence: Number.isSafeInteger(status.nextSequence) ? status.nextSequence : null,
       gapMs: Math.round(this.clock() - session.updatedAt),
     };
     if (state === 'fault') {
