@@ -17,6 +17,15 @@ h2 {
 
 p { margin: 0.3rem 0 0; color: var(--muted); }
 
+.track-actions { display: grid; justify-items: start; }
+
+.library-jump {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+}
+
 .device-status {
   display: flex;
   align-items: center;
@@ -78,4 +87,8 @@ p { margin: 0.3rem 0 0; color: var(--muted); }
   }
 
   .volume, .midi-link { grid-column: auto; grid-row: auto; }
+}
+
+@media (min-width: 64rem) {
+  .library-jump { display: none; }
 }

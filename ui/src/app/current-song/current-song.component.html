@@ -4,9 +4,12 @@
     <p *ngIf="playback?.song as song; else chooseSong">{{ song.composer }}</p>
     <ng-template #chooseSong><p>Select a track from the <a href="#library-heading">song library</a>.</p></ng-template>
   </div>
-  <p class="device-status" *ngIf="playback" role="status" [class.connected]="playback.deviceConnected">
-    {{ playback.deviceConnected ? 'Piano connected' : 'Piano disconnected' }}
-  </p>
+  <div class="track-actions" *ngIf="playback">
+    <p class="device-status" role="status" [class.connected]="playback.deviceConnected">
+      {{ playback.deviceConnected ? 'Piano connected' : 'Piano disconnected' }}
+    </p>
+    <a class="library-jump" *ngIf="playback.song" href="#library-heading">Song library</a>
+  </div>
 </div>
 <div class="transport" *ngIf="playback?.song as song">
   <button class="primary transport-play" type="button" (click)="togglePlayPause()" [disabled]="!playback?.deviceConnected">

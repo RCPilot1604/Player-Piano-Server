@@ -1,8 +1,94 @@
-:host { display: block; position: relative; min-width: 0; }
-.zoom { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem; }
-.status { position: absolute; inset-block-start: 2.5rem; inset-inline-start: 0.5rem; margin: 0; padding: 0.35rem 0.5rem; background: #222; color: white; pointer-events: none; z-index: 1; }
-.viewport { overflow-x: auto; scrollbar-gutter: stable; overflow-anchor: none; }
-.instrument { min-width: 800px; }
+:host {
+  display: block;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.roll-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.25rem 0.7rem;
+  margin-block-end: 0.5rem;
+}
+
+h3 { margin: 0; font: 650 1.1rem/1.2 var(--heading-font); }
+
+.scroll-hint {
+  display: none;
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  width: min(100%, 15rem);
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.stage {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--stage-top);
+}
+
+.status {
+  position: absolute;
+  inset-block-start: 0.65rem;
+  inset-inline: 0.65rem;
+  width: fit-content;
+  margin: 0;
+  padding: 0.4rem 0.65rem;
+  border-radius: 0.35rem;
+  background: var(--stage-top);
+  color: #fff;
+  font-size: 0.875rem;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.viewport {
+  overflow-x: auto;
+  overflow-anchor: none;
+  border-radius: inherit;
+  scroll-behavior: auto;
+  scrollbar-color: #879ab0 var(--stage-top);
+}
+
+.instrument { min-width: 52rem; }
+
 canvas { display: block; width: 100%; }
-canvas:first-child { height: clamp(200px, 38svh, 420px); background: #111; }
-canvas:last-child { height: 65px; background: #222; }
+
+.notes {
+  height: clamp(15rem, 44svh, 34rem);
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 3.95rem, var(--stage-line) 4rem),
+    linear-gradient(var(--stage-top), var(--stage-bottom));
+}
+
+.keyboard {
+  height: clamp(5.25rem, 13svh, 7.5rem);
+  background: #171c25;
+}
+
+@container (max-width: 52rem) {
+  .scroll-hint { display: block; }
+}
+
+@container (max-width: 32rem) {
+  .roll-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .zoom { display: block; width: 100%; }
+  .notes { height: clamp(15rem, 38svh, 24rem); }
+}

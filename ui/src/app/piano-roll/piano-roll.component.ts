@@ -28,10 +28,18 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   private frame: number | null = null;
   private initialized = false;
   private zoom = 1;
+  private centeredOnMobile = false;
+  private trackColors = colors;
+  private guideColor = '#9bc9f52b';
+  private strikeColor = '#91c9ff';
   status = '';
 
   ngAfterViewInit() {
     this.initialized = true;
+    const stage = getComputedStyle(this.roll.nativeElement);
+    this.trackColors = [stage.getPropertyValue('--lead-tile').trim() || colors[0], ...colors.slice(1)];
+    this.guideColor = stage.getPropertyValue('--stage-line').trim() || this.guideColor;
+    this.strikeColor = stage.getPropertyValue('--stage-strike').trim() || this.strikeColor;
     this.zone.runOutsideAngular(() => {
       this.resize = new ResizeObserver(() => this.invalidate());
       this.resize.observe(this.roll.nativeElement);
@@ -124,12 +132,34 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     const keyboard = this.surface(this.keyboard.nativeElement);
     if (!roll || !keyboard) return;
     const viewport = this.viewport.nativeElement;
+    if (!this.centeredOnMobile && viewport.scrollWidth > viewport.clientWidth) {
+      const middleC = keys[60 - 21];
+      viewport.scrollLeft = roll.width * (middleC.left + middleC.width / 2) - viewport.clientWidth / 2;
+      this.centeredOnMobile = true;
+    }
     const left = viewport.scrollLeft;
     const right = left + viewport.clientWidth;
     const scale = 0.2 * this.zoom;
     const horizon = position + roll.height / scale;
     const playing = this.clock.advancing(now);
     const start = this.state?.startMs ?? 0;
+
+    const whiteFace = keyboard.ctx.createLinearGradient(0, 0, 0, keyboard.height);
+    whiteFace.addColorStop(0, '#ccd3df');
+    whiteFace.addColorStop(0.35, '#f8fafc');
+    whiteFace.addColorStop(1, '#e2e7ef');
+    const blackFace = keyboard.ctx.createLinearGradient(0, 0, 0, keyboard.height * 0.62);
+    blackFace.addColorStop(0, '#0b1018');
+    blackFace.addColorStop(0.78, '#253246');
+    blackFace.addColorStop(1, '#101721');
+
+    for (const key of keys) {
+      if (key.note % 12 !== 0) continue;
+      const x = Math.round(key.left * roll.width);
+      if (x < left || x > right) continue;
+      roll.ctx.fillStyle = this.guideColor;
+      roll.ctx.fillRect(x, 0, 1, roll.height);
+    }
 
     for (const black of [false, true]) {
       keys.forEach((key, index) => {
@@ -144,21 +174,50 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
               (!active || tile.startMs >= active.startMs)) active = tile;
           const bottom = roll.height - (Math.max(position, tile.startMs) - position) * scale;
           const top = Math.max(0, roll.height - (tile.endMs - position) * scale);
-          roll.ctx.globalAlpha = 0.58 + tile.velocity / 310;
-          roll.ctx.fillStyle = colors[tile.track % colors.length];
-          roll.ctx.fillRect(x + 1, top, Math.max(1, width - 2), Math.max(1, bottom - top));
+          this.drawTile(roll.ctx, x + 1, top, width - 2, bottom - top, tile);
         });
-        keyboard.ctx.fillStyle = active ? colors[active.track % colors.length] : black ? '#19191d' : '#f5f4f2';
+
         const keyX = key.left * keyboard.width;
         const keyWidth = key.width * keyboard.width;
         const height = black ? keyboard.height * 0.62 : keyboard.height;
-        keyboard.ctx.fillRect(keyX, 0, keyWidth, height);
-        keyboard.ctx.strokeStyle = black ? '#555' : '#aaa';
-        keyboard.ctx.strokeRect(keyX, 0, keyWidth, height);
+        const ctx = keyboard.ctx;
+        ctx.fillStyle = active ? this.trackColors[active.track % this.trackColors.length] : black ? blackFace : whiteFace;
+        ctx.fillRect(keyX, 0, keyWidth, height);
+        ctx.strokeStyle = black ? '#52627b' : '#8a99ac';
+        ctx.strokeRect(keyX + 0.5, 0, keyWidth - 1, height - 0.5);
+        ctx.fillStyle = black ? '#0009' : '#64748b44';
+        ctx.fillRect(keyX + 1, height - 4, keyWidth - 2, 4);
+
+        if (key.note % 12 === 0) {
+          ctx.fillStyle = '#293b51';
+          ctx.font = '10px system-ui';
+          ctx.textAlign = 'center';
+          ctx.fillText('C' + (key.note / 12 - 1), keyX + keyWidth / 2, height - 10);
+        }
       });
     }
     roll.ctx.globalAlpha = 1;
-    roll.ctx.fillStyle = '#abb0be';
+    roll.ctx.fillStyle = this.strikeColor;
     roll.ctx.fillRect(0, roll.height - 1, roll.width, 1);
+  }
+
+  private drawTile(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, tile: Tile) {
+    const faceHeight = Math.max(1, height);
+    const radius = Math.min(3, width / 3, faceHeight / 2);
+    ctx.globalAlpha = 0.64 + tile.velocity / 360;
+    ctx.beginPath();
+    ctx.roundRect(x, y, width, faceHeight, radius);
+    ctx.fillStyle = this.trackColors[tile.track % this.trackColors.length];
+    ctx.fill();
+    ctx.strokeStyle = '#08121dc9';
+    ctx.stroke();
+
+    if (faceHeight >= 4) {
+      ctx.fillStyle = '#fff8';
+      ctx.fillRect(x + 2, y + 1, width - 4, 1);
+      ctx.fillStyle = '#08121d48';
+      ctx.fillRect(x + 1, y + faceHeight - 2, width - 2, 1);
+      ctx.fillRect(x + width - 2, y + 2, 1, faceHeight - 4);
+    }
   }
 }
