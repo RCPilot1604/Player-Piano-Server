@@ -1,4 +1,4 @@
 node_modules/
 /db.json
 /assets/midi/
-handoff.md
+/*.md
