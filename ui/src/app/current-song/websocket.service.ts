@@ -1,15 +1,21 @@
 import { Injectable } from '@angular/core';
-import { Socket } from 'ngx-socket-io';
+import { Observable } from 'rxjs';
+import { io } from 'socket.io-client';
+import { serverUrl } from '../server-url';
 
 @Injectable({ providedIn: 'root' })
 export class WebsocketService {
-  constructor(private socket: Socket) {}
+  private readonly socket = io(serverUrl('socket'), { transports: ['websocket'] });
 
   emit(event: string, data?: unknown) {
-    if (this.socket.ioSocket.connected) this.socket.emit(event, data);
+    if (this.socket.connected) this.socket.emit(event, data);
   }
 
   fromEvent<T>(event: string) {
-    return this.socket.fromEvent<T>(event);
+    return new Observable<T>((subscriber) => {
+      const listener = (data: T) => subscriber.next(data);
+      this.socket.on(event, listener);
+      return () => this.socket.off(event, listener);
+    });
   }
 }
