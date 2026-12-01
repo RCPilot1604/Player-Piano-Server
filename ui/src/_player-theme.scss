@@ -1,13 +1,19 @@
 @use '@angular/material' as mat;
 
 @mixin player-theme {
-  --page: light-dark(#f2e9df, #201813);
-  --panel: light-dark(#fffaf3, #2e221b);
-  --field: light-dark(#f8efe4, #251c16);
-  --ink: light-dark(#39251d, #fff1e2);
-  --muted: light-dark(#6b4939, #ddbea9);
-  --line: light-dark(#d8c3b0, #695043);
-  --hover: light-dark(#f4e0ca, #49342a);
+  --page: light-dark(#efe1d0, #21150f);
+  --room-light: light-dark(#fff5e5, #382219);
+  --walnut-veneer: url('./walnut-veneer.webp');
+  --wood-edge: #4b2a1c;
+  --brass: #d4a566;
+  --brass-ink: light-dark(#754524, #e7bd88);
+  --ivory-ink: #fff3db;
+  --panel: light-dark(#fff8ec, #302118);
+  --field: light-dark(#f9eddd, #271a13);
+  --ink: light-dark(#382218, #fff0de);
+  --muted: light-dark(#684534, #dec0a5);
+  --line: light-dark(#d5bba1, #755443);
+  --hover: light-dark(#f6dfbf, #492c20);
   --accent: var(--mat-sys-primary);
   --on-accent: var(--mat-sys-on-primary);
   --danger: var(--mat-sys-error);
@@ -16,11 +22,11 @@
   --panel-shadow: 0 10px 30px light-dark(#60402220, #0005);
   --heading-font: Georgia, serif;
   --workspace-width: 94rem;
-  --stage-top: #261717;
-  --stage-bottom: #473129;
+  --stage-top: #241711;
+  --stage-bottom: #3c291e;
   --stage-line: #edc69f36;
-  --stage-strike: #f5bf86;
-  --lead-tile: #f0af6f;
+  --stage-strike: #c87965;
+  --lead-tile: #efb568;
 
   @include mat.theme((
     color: mat.$orange-palette,

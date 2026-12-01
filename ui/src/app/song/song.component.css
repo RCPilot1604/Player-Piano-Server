@@ -6,15 +6,16 @@ button {
   inline-size: 100%;
   min-block-size: 3.6rem;
   padding: 0.65rem 0.8rem;
+  background: linear-gradient(var(--panel), var(--field));
   text-align: start;
   overflow-wrap: anywhere;
 }
 
 button[aria-pressed='true'] {
-  border-color: var(--accent);
+  border-color: var(--brass-ink);
   background: var(--hover);
-  box-shadow: inset 3px 0 var(--accent);
+  box-shadow: inset 3px 0 var(--brass-ink);
 }
 
-.song-title { font-weight: 650; }
+.song-title { font: 650 1.06rem/1.25 var(--heading-font); }
 .song-meta { color: var(--muted); font-size: 0.875rem; font-weight: 400; }

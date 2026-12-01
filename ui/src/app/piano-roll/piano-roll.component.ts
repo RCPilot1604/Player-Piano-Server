@@ -145,13 +145,13 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     const start = this.state?.startMs ?? 0;
 
     const whiteFace = keyboard.ctx.createLinearGradient(0, 0, 0, keyboard.height);
-    whiteFace.addColorStop(0, '#ccd3df');
-    whiteFace.addColorStop(0.35, '#f8fafc');
-    whiteFace.addColorStop(1, '#e2e7ef');
+    whiteFace.addColorStop(0, '#c9b494');
+    whiteFace.addColorStop(0.35, '#fff5db');
+    whiteFace.addColorStop(1, '#eddbc0');
     const blackFace = keyboard.ctx.createLinearGradient(0, 0, 0, keyboard.height * 0.62);
-    blackFace.addColorStop(0, '#0b1018');
-    blackFace.addColorStop(0.78, '#253246');
-    blackFace.addColorStop(1, '#101721');
+    blackFace.addColorStop(0, '#170f0d');
+    blackFace.addColorStop(0.78, '#3c2c24');
+    blackFace.addColorStop(1, '#201411');
 
     for (const key of keys) {
       if (key.note % 12 !== 0) continue;
@@ -183,13 +183,13 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
         const ctx = keyboard.ctx;
         ctx.fillStyle = active ? this.trackColors[active.track % this.trackColors.length] : black ? blackFace : whiteFace;
         ctx.fillRect(keyX, 0, keyWidth, height);
-        ctx.strokeStyle = black ? '#52627b' : '#8a99ac';
+        ctx.strokeStyle = black ? '#654b39' : '#a68d6e';
         ctx.strokeRect(keyX + 0.5, 0, keyWidth - 1, height - 0.5);
-        ctx.fillStyle = black ? '#0009' : '#64748b44';
+        ctx.fillStyle = black ? '#0009' : '#7b563754';
         ctx.fillRect(keyX + 1, height - 4, keyWidth - 2, 4);
 
         if (key.note % 12 === 0) {
-          ctx.fillStyle = '#293b51';
+          ctx.fillStyle = '#493325';
           ctx.font = '10px system-ui';
           ctx.textAlign = 'center';
           ctx.fillText('C' + (key.note / 12 - 1), keyX + keyWidth / 2, height - 10);
@@ -198,7 +198,7 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     }
     roll.ctx.globalAlpha = 1;
     roll.ctx.fillStyle = this.strikeColor;
-    roll.ctx.fillRect(0, roll.height - 1, roll.width, 1);
+    roll.ctx.fillRect(0, roll.height - 2, roll.width, 2);
   }
 
   private drawTile(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, tile: Tile) {
@@ -209,13 +209,13 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     ctx.roundRect(x, y, width, faceHeight, radius);
     ctx.fillStyle = this.trackColors[tile.track % this.trackColors.length];
     ctx.fill();
-    ctx.strokeStyle = '#08121dc9';
+    ctx.strokeStyle = '#2d160ec9';
     ctx.stroke();
 
     if (faceHeight >= 4) {
       ctx.fillStyle = '#fff8';
       ctx.fillRect(x + 2, y + 1, width - 4, 1);
-      ctx.fillStyle = '#08121d48';
+      ctx.fillStyle = '#391c1048';
       ctx.fillRect(x + 1, y + faceHeight - 2, width - 2, 1);
       ctx.fillRect(x + width - 2, y + 2, 1, faceHeight - 4);
     }

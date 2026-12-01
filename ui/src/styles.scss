@@ -16,7 +16,7 @@
 body {
   margin: 0;
   min-block-size: 100vh;
-  background: var(--page);
+  background: radial-gradient(ellipse at 28% 0%, var(--room-light), transparent 57rem) fixed, var(--page);
   color: var(--ink);
   font: 400 1rem/1.45 system-ui, sans-serif;
 }

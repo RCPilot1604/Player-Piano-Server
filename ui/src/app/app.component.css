@@ -10,7 +10,16 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.65rem 1rem;
-  padding-block: clamp(0.9rem, 2.2vw, 1.65rem);
+  margin-block: clamp(0.65rem, 1.8vw, 1.35rem);
+  padding: 0.55rem clamp(0.65rem, 1.7vw, 1.35rem);
+  border: 1px solid var(--wood-edge);
+  border-radius: 0.55rem;
+  background:
+    linear-gradient(#21110b52, #180b076e),
+    var(--walnut-veneer) center 35% / cover,
+    #543220;
+  box-shadow: inset 0 1px #f5cf935c, inset 0 -2px #23110b8c, 0 5px 14px #28130926;
+  color: var(--ivory-ink);
 }
 
 h1 {
@@ -25,21 +34,38 @@ h1 {
 }
 
 .brand-mark {
-  inline-size: 2.05rem;
-  block-size: 2.05rem;
-  border-radius: var(--control-radius);
+  flex: none;
+  inline-size: 1.9rem;
+  block-size: 1.6rem;
+  border-radius: 0.28rem;
   background:
-    linear-gradient(to bottom, transparent 55%, var(--accent) 55%) center / 100% 100%,
-    linear-gradient(to right, var(--on-accent) 50%, transparent 50%) center / 0.32rem 0.85rem repeat-x,
-    var(--accent);
-  border: 0.35rem solid var(--accent);
+    linear-gradient(to bottom, transparent 54%, #e4ba7b 54%) center / 100% 100%,
+    linear-gradient(to right, #633f25 35%, transparent 35%) center / 0.29rem 0.8rem repeat-x,
+    linear-gradient(#f6d8a0, #cb9553);
+  border: 0.26rem solid #e4ba7b;
+  box-shadow: 0 1px 2px #1a0a06;
 }
 
 .appearance {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  color: var(--muted);
+  color: var(--ivory-ink);
   font-size: 0.875rem;
   font-weight: 650;
+}
+
+.appearance select { border-color: var(--brass); }
+.appearance select:focus-visible { outline-color: var(--ivory-ink); }
+
+@media (max-width: 30rem) {
+  .masthead { gap: 0.45rem 0.55rem; }
+  h1 { font-size: clamp(1rem, 4.6vw, 1.2rem); gap: 0.45rem; }
+  .brand-mark { inline-size: 1.6rem; block-size: 1.4rem; }
+  .appearance { gap: 0.35rem; font-size: 0.8rem; }
+  .appearance select { padding-inline-start: 0.5rem; }
+}
+
+@media (max-width: 22rem) {
+  .brand-mark { display: none; }
 }
