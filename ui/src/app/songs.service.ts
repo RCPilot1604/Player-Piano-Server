@@ -2,12 +2,13 @@ import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { map } from 'rxjs/operators';
 import { SongEntry } from './song-entry';
+import { serverUrl } from './server-url';
 
 @Injectable({
   providedIn: 'root'
 })
 export class SongsService {
-  host = "http://192.168.0.226:3000/api/crud";
+  host = `${serverUrl('http')}/api/crud`;
   constructor(private http: HttpClient) { }
   getSong() {
     return this.http.get<SongEntry[]>(this.host).pipe(map((res) => res));
@@ -17,5 +18,8 @@ export class SongsService {
   }
   deleteSong(id: number) {
     return this.http.delete(`${this.host}/${id}`);
+  }
+  midiUrl(id: number) {
+    return `${this.host}/${id}/midi`;
   }
 }

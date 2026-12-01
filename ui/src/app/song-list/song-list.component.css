@@ -1,52 +1,70 @@
-  section {
-    display: flex;
-    flex-direction: row;
-  }
-  
-  .left-section {
-    flex: 1;
-    padding: 10px;
-    overflow-y: auto; /* Enable vertical scrolling */
-  }
-  
-  .right-section {
-    flex: 1;
-    padding: 10px;
-    position: sticky;
-    top: 0; /* Keep the right section fixed at the top */
-  }
-  #mobile-divider {
-    display: none;
-  }
+.workspace {
+  display: grid;
+  gap: clamp(0.8rem, 2.2vw, 1.5rem);
+  align-items: start;
+}
 
-  #search-bar {
-    width: 100%;
-    margin: 0px;
-    padding: 0px;
-    position: sticky;
-    top: 0;
-  }
-  #search-field{
-    width: 70%;
-  }
-  #category-field{
-    width: 30%;
-  }
+.player, .library { padding: clamp(0.75rem, 1.8vw, 1.35rem); }
 
-  /* Media query for mobile view */
-@media (max-width: 1000px) {
-  section {
-    flex-direction: column-reverse; /* Change the order of the sections */
-  }
-  #mobile-divider {
-    display: flex;
-  }
-  .right-section{
-    height: min-content;
-  }
-  .left-section,
-  .right-section {
-    padding: 5px;
-    width: 100%;
+.playback-status {
+  min-block-size: 1.5rem;
+  margin: 0 0 0.25rem;
+  font-size: 0.875rem;
+}
+
+.library {
+  border-block-start: 0.28rem solid var(--brass-ink);
+  box-shadow: var(--panel-shadow), inset 0 1px light-dark(#fffdf7, #a87d4d43);
+}
+
+.library-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin-block-end: 0.8rem;
+}
+
+h2 {
+  margin: 0;
+  font: 650 clamp(1.2rem, 2vw, 1.5rem)/1.2 var(--heading-font);
+  letter-spacing: -0.025em;
+}
+
+.search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.55rem;
+}
+
+.search input { grid-column: 1 / -1; }
+
+.manage-categories { margin-block: 0.7rem; font-size: 0.875rem; }
+
+.player-jump {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+}
+
+.songs {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+}
+
+.empty { margin: 0.9rem 0 0; color: var(--muted); }
+
+@media (min-width: 64rem) {
+  .player-jump { display: none; }
+  .workspace { grid-template-columns: minmax(0, 1fr) minmax(18rem, 28%); }
+  .songs {
+    max-height: clamp(12rem, 53svh, 36rem);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 }

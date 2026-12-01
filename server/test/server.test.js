@@ -1,0 +1,133 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { io } = require('socket.io-client');
+const { writeMidi } = require('midi-file');
+const { start } = require('../main');
+
+function until(socket, name, accept = () => true) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      socket.off(name, onEvent);
+      reject(new Error('Timed out waiting for ' + name));
+    }, 2500);
+    function onEvent(value) {
+      if (!accept(value)) return;
+      clearTimeout(timer);
+      socket.off(name, onEvent);
+      resolve(value);
+    }
+    socket.on(name, onEvent);
+  });
+}
+
+test('two browsers and a device exchange playback state over real WebSockets', async t => {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'piano-fixture-'));
+  const database = path.join(directory, 'new-library', 'db.json');
+  const app = await start({ host: '127.0.0.1', httpPort: 0, socketPort: 0, database, midiDirectory: directory, logger: false });
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.disconnect();
+    await app.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  const api = 'http://127.0.0.1:' + app.httpPort + '/api/';
+  const origin = 'http://127.0.0.1:' + app.socketPort;
+  assert.deepEqual(await (await fetch(api + 'crud')).json(), []);
+  assert.equal((await fetch(api + 'categories', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Test' }),
+  })).status, 201);
+  assert.deepEqual(await (await fetch(api + 'categories')).json(), ['Test']);
+  const data = new FormData();
+  data.set('title', 'Fixture');
+  data.set('composer', 'Test');
+  data.set('category', 'Test');
+  const score = writeMidi({ header: { format: 0, ticksPerBeat: 480 }, tracks: [[
+    { type: 'noteOn', deltaTime: 0, channel: 0, noteNumber: 60, velocity: 80 },
+    { type: 'noteOff', deltaTime: 480, channel: 0, noteNumber: 60, velocity: 0 },
+    { type: 'endOfTrack', deltaTime: 0 },
+  ]] });
+  data.set('midiFile', new Blob([Uint8Array.from(score)]), 'fixture.mid');
+  const added = await fetch(api + 'crud', { method: 'POST', body: data });
+  assert.equal(added.status, 201, await added.clone().text());
+  const song = await added.json();
+  assert.deepEqual(await (await fetch(api + 'crud')).json(), [song]);
+  assert.equal((await fetch(api + 'crud/' + song.id + '/midi')).status, 200);
+
+  function connect() {
+    const socket = io(origin, { transports: ['websocket'], forceNew: true, reconnection: false });
+    sockets.push(socket);
+    return socket;
+  }
+  const browser1 = connect();
+  const browser2 = connect();
+  const piano = connect();
+  const ready = until(browser2, 'playbackState', state => state.deviceConnected);
+  const welcome = until(piano, 'deviceWelcome');
+  piano.emit('deviceHello', { v: 1 });
+  await Promise.all([ready, welcome]);
+  const selected = until(browser2, 'playbackState', state => state.song?.id === song.id);
+  browser1.emit('loadMidi', song.midiPath);
+  const snapshot = await selected;
+  const tilesUrl = api + 'visualization/tiles/' + snapshot.visualization.revision;
+  const tilePayload = await (await fetch(tilesUrl)).json();
+  assert.equal(tilePayload.revision, snapshot.visualization.revision);
+  assert.deepEqual(tilePayload.tiles, [{ note: 60, startMs: 0, endMs: 500, velocity: 80, track: 0 }]);
+  const prepare = until(piano, 'pianoPrepare');
+  const arm = until(piano, 'pianoArm');
+  const batch = until(piano, 'pianoBatch');
+  browser1.emit('play');
+  const command = await prepare;
+  await arm;
+  assert.deepEqual((await batch).events, [[0, 60, 80], [500_000, 60, 0]]);
+  const playing = until(browser2, 'playbackState', state => state.state === 'playing');
+  piano.emit('deviceStatus', { v: 1, id: command.id, state: 'playing', positionUs: 0 });
+  await playing;
+  browser2.disconnect();
+  const rejoined = connect();
+  assert.equal((await until(rejoined, 'playbackState')).state, 'playing');
+  const paused = until(rejoined, 'playbackState', state => state.state === 'paused' && !state.deviceConnected);
+  piano.disconnect();
+  await paused;
+  assert.equal((await fetch(api + 'crud/' + song.id, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(tilesUrl)).status, 404);
+});
+
+test('Arduino-style Engine.IO polling upgrade carries the device handshake', async t => {
+  const app = await start({ host: '127.0.0.1', httpPort: 0, socketPort: 0, logger: false });
+  t.after(() => app.close());
+  const endpoint = '127.0.0.1:' + app.socketPort + '/socket.io/?EIO=4';
+  const response = await fetch('http://' + endpoint + '&transport=polling');
+  const opening = await response.text();
+  assert.ok(opening.startsWith('0'));
+  const { sid } = JSON.parse(opening.slice(1));
+  const device = new WebSocket('ws://' + endpoint + '&transport=websocket&sid=' + sid);
+  const messages = [];
+  device.onmessage = event => {
+    messages.push(event.data);
+    if (event.data === '42["pianoIdentify",{"v":1}]') {
+      device.send('42["deviceHello",{"v":1}]');
+    }
+  };
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(messages.join(', '))), 2500);
+    device.addEventListener('open', () => {
+      device.send('2probe');
+      device.send('5');
+      device.send('40/');
+    });
+    device.addEventListener('message', event => {
+      if (event.data === '42["deviceWelcome",{"v":1}]') {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    device.addEventListener('error', error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  }).finally(() => device.close());
+});

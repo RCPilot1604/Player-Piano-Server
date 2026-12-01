@@ -1,0 +1,324 @@
+const { performance } = require('node:perf_hooks');
+const { randomUUID } = require('node:crypto');
+const { tilesFromSchedule } = require('./visualization');
+
+const VERSION = 1;
+const MIN_PREBUFFER_US = 500_000; // Minimum required by protocol v1 firmware.
+const STARTUP_BUFFER_US = 1_500_000;
+const TARGET_US = 2_000_000;
+const REFILL_STEP_US = 250_000;
+const BATCH_SIZE = 32;
+const DEVICE_TIMEOUT_MS = 1_500;
+const HEARTBEAT_MS = 250;
+const MAX_UNCONFIRMED_ADVANCE_US = 500_000;
+const DEVICE_QUEUE_CAPACITY = 1024;
+
+class Playback {
+  constructor(library, publish, clock = () => performance.now()) {
+    this.library = library;
+    this.publish = publish;
+    this.clock = clock;
+    this.device = null;
+    this.score = null;
+    this.session = null;
+    this.loadRequest = 0;
+    this.loadingPath = null;
+    this.nextId = 0;
+    this.positionUs = 0;
+    this.volume = 50;
+    this.error = null;
+    this.visualizationEpoch = 0;
+  }
+
+  traceDevice(event, fields) {
+    if (process.env.PIANO_TRACE !== '1') return;
+    console.log(JSON.stringify({
+      event, id: this.session.id, serverUs: Math.round(this.clock() * 1000), ...fields,
+    }));
+  }
+
+  position() {
+    if (this.session?.state !== 'playing') return this.positionUs;
+    const estimate = this.positionUs + Math.max(0, this.clock() - this.session.updatedAt) * 1_000;
+    return Math.floor(Math.min(estimate, this.score.durationUs, this.session.throughUs));
+  }
+
+  snapshot() {
+    const durationUs = this.score?.durationUs ?? 0;
+    const positionUs = this.position();
+    return {
+      song: this.score?.song ?? null,
+      state: this.session?.state ?? 'paused',
+      position: durationUs ? positionUs / durationUs * 100 : 0,
+      volume: this.volume,
+      deviceConnected: this.device !== null,
+      error: this.error,
+      visualization: {
+        revision: this.score?.revision ?? null,
+        positionMs: positionUs / 1000,
+        durationMs: durationUs / 1000,
+        startMs: (this.session?.startUs ?? positionUs) / 1000,
+        throughMs: (this.session?.throughUs ?? positionUs) / 1000,
+        epoch: this.visualizationEpoch,
+        playing: this.session?.state === 'playing',
+      },
+    };
+  }
+
+  attach(socket) {
+    if (this.device && this.device !== socket) return false;
+    this.device = socket;
+    this.error = null;
+    this.publish();
+    return true;
+  }
+
+  detach(socket) {
+    if (this.device !== socket) return;
+    this.stop('Piano disconnected');
+    this.device = null;
+    this.publish();
+  }
+
+  async load(midiPath) {
+    if (typeof midiPath !== 'string') throw new Error('Select a MIDI file');
+    const request = ++this.loadRequest;
+    this.loadingPath = midiPath;
+    let score;
+    try {
+      score = await this.library.load(midiPath);
+    } catch (error) {
+      if (request !== this.loadRequest) return;
+      this.loadingPath = null;
+      throw error;
+    }
+    if (request !== this.loadRequest) return;
+    this.loadingPath = null;
+    this.stop();
+    this.score = {
+      ...score,
+      revision: randomUUID(),
+      tiles: tilesFromSchedule(score.events, score.durationUs),
+    };
+    this.visualizationEpoch++;
+    this.positionUs = 0;
+    this.publish();
+  }
+
+  unloadSong(song) {
+    if (this.loadingPath === song.midiPath) {
+      ++this.loadRequest;
+      this.loadingPath = null;
+    }
+    if (this.score?.song.midiPath === song.midiPath) {
+      this.stop();
+      this.score = null;
+      this.positionUs = 0;
+      this.publish();
+    }
+  }
+
+  play(clientPlayEpochUs) {
+    if (this.session) return;
+    if (!this.score) throw new Error('Select a song first');
+    if (!this.device) throw new Error('Piano is disconnected');
+    if (this.positionUs >= this.score.durationUs) this.positionUs = 0;
+    const nextEvent = this.score.events.findIndex(event => event[0] >= this.positionUs);
+    const eventIndex = nextEvent === -1 ? this.score.events.length : nextEvent;
+    const minimumThrough = Math.min(this.score.durationUs, this.positionUs + MIN_PREBUFFER_US);
+    if (this.capacityThrough(eventIndex) < minimumThrough) {
+      throw new Error('This passage has too many notes to prebuffer on the piano');
+    }
+    const now = this.clock();
+    if (process.env.PIANO_TRACE === '1') {
+      console.log(JSON.stringify({
+        event: 'play', id: this.nextId + 1, serverUs: Math.round(now * 1000),
+        serverEpochUs: Math.round((performance.timeOrigin + now) * 1000),
+        clientPlayEpochUs: Number.isSafeInteger(clientPlayEpochUs) ? clientPlayEpochUs : null,
+      }));
+    }
+    this.error = null;
+    this.session = {
+      id: ++this.nextId,
+      startUs: this.positionUs,
+      state: 'buffering',
+      sequence: 0,
+      nextEvent: eventIndex,
+      confirmedEvent: eventIndex,
+      throughUs: this.positionUs - 1,
+      updatedAt: now,
+      heartbeatAt: now,
+    };
+    this.visualizationEpoch++;
+    this.send('pianoPrepare', { positionUs: this.positionUs, durationUs: this.score.durationUs, volume: this.volume });
+    this.fill(this.positionUs + STARTUP_BUFFER_US, 0);
+    this.send('pianoArm');
+    this.publish();
+  }
+
+  stop(error = null, positionUs = this.position()) {
+    if (this.session) {
+      this.positionUs = positionUs;
+      this.send('pianoStop');
+      this.session = null;
+    }
+    this.error = error;
+  }
+
+  pause() {
+    this.stop();
+    this.publish();
+  }
+
+  seek(value) {
+    const percent = percentage(value);
+    if (!this.score) return;
+    const wasPlaying = this.session !== null;
+    this.stop();
+    this.positionUs = Math.floor(this.score.durationUs * percent / 100);
+    this.visualizationEpoch++;
+    if (wasPlaying && percent < 100) this.play();
+    else this.publish();
+  }
+
+  adjustVolume(value) {
+    this.volume = Math.round(percentage(value));
+    if (this.session) this.send('pianoVolume', { volume: this.volume });
+    this.publish();
+  }
+
+  send(name, fields = {}) {
+    if (process.env.PIANO_TRACE === '1' && name === 'pianoBatch') {
+      console.log(JSON.stringify({
+        event: 'batchDispatch', id: this.session.id, sequence: fields.sequence,
+        serverUs: Math.round(this.clock() * 1_000), firstUs: fields.events[0]?.[0] ?? null,
+        throughUs: fields.throughUs, count: fields.events.length,
+      }));
+    }
+    this.device?.emit(name, { v: VERSION, id: this.session.id, ...fields });
+  }
+
+  capacityThrough(confirmedEvent) {
+    // Count all events that the device may still be holding, and keep chord ticks intact.
+    const firstOutsideCapacity = this.score.events[confirmedEvent + DEVICE_QUEUE_CAPACITY];
+    return firstOutsideCapacity ? firstOutsideCapacity[0] - 1 : this.score.durationUs;
+  }
+
+  fill(untilUs, minimumAdvanceUs = REFILL_STEP_US) {
+    const session = this.session;
+    const throughUs = Math.min(untilUs, this.capacityThrough(session.confirmedEvent));
+    if (throughUs <= session.throughUs) return;
+    if (throughUs < this.score.durationUs && throughUs - session.throughUs < minimumAdvanceUs &&
+        session.throughUs - this.position() >= MIN_PREBUFFER_US) return;
+    const events = this.score.events;
+    let end = session.nextEvent;
+    while (end < events.length && events[end][0] <= throughUs) {
+      if (end - session.nextEvent === BATCH_SIZE) {
+        this.batch(end, session.throughUs);
+      }
+      end++;
+    }
+    this.batch(end, throughUs);
+  }
+
+  fillBetweenReports() {
+    const estimate = Math.min(this.position(), this.positionUs + MAX_UNCONFIRMED_ADVANCE_US);
+    this.fill(estimate + TARGET_US);
+  }
+
+  batch(end, throughUs) {
+    const session = this.session;
+    this.send('pianoBatch', {
+      sequence: session.sequence++,
+      throughUs,
+      events: this.score.events.slice(session.nextEvent, end),
+    });
+    session.nextEvent = end;
+    session.throughUs = throughUs;
+  }
+
+  deviceStatus(socket, status) {
+    const session = this.session;
+    if (socket !== this.device || !session) return;
+    if (status?.v !== VERSION || status.id !== session.id) {
+      this.traceDevice('deviceStatusRejected', {
+        cause: status?.v !== VERSION ? 'protocol' : 'session',
+        reportedId: Number.isSafeInteger(status?.id) ? status.id : null,
+      });
+      return;
+    }
+    const { state, positionUs } = status;
+    const traceFields = {
+      state: ['fault', 'ended', 'armed', 'playing'].includes(state) ? state : 'unknown',
+      reportedUs: Number.isSafeInteger(positionUs) ? positionUs : null,
+      previousUs: this.positionUs,
+      throughUs: session.throughUs,
+      receivedThroughUs: Number.isSafeInteger(status.receivedThroughUs) ? status.receivedThroughUs : null,
+      nextSequence: Number.isSafeInteger(status.nextSequence) ? status.nextSequence : null,
+      gapMs: Math.round(this.clock() - session.updatedAt),
+    };
+    if (state === 'fault') {
+      this.traceDevice('deviceStatusAccepted', traceFields);
+      const faultPosition = Number.isSafeInteger(positionUs) && positionUs >= session.startUs &&
+        positionUs <= this.score.durationUs ? positionUs : this.position();
+      this.stop(typeof status.reason === 'string' ? status.reason.slice(0, 100) : 'Piano stopped', faultPosition);
+    } else if (state === 'ended') {
+      this.traceDevice('deviceStatusAccepted', traceFields);
+      this.session = null;
+      this.positionUs = this.score.durationUs;
+    } else if (state === 'armed' || state === 'playing') {
+      if (!Number.isSafeInteger(positionUs) || positionUs < this.positionUs ||
+          positionUs > session.throughUs || (session.state === 'playing' && state === 'armed')) {
+        this.traceDevice('deviceStatusRejected', traceFields);
+        return;
+      }
+      this.traceDevice('deviceStatusAccepted', traceFields);
+      session.state = state;
+      session.updatedAt = this.clock();
+      this.positionUs = positionUs;
+      if (session.state === 'playing') {
+        const events = this.score.events;
+        while (session.confirmedEvent < session.nextEvent && events[session.confirmedEvent][0] < this.positionUs) {
+          session.confirmedEvent++;
+        }
+        this.fill(this.positionUs + TARGET_US);
+      }
+    } else {
+      this.traceDevice('deviceStatusRejected', traceFields);
+      return;
+    }
+    this.publish();
+  }
+
+  tick() {
+    const session = this.session;
+    if (!session) return;
+    const now = this.clock();
+    if (now - session.updatedAt >= DEVICE_TIMEOUT_MS) {
+      this.traceDevice('deviceProgressTimeout', {
+        state: session.state, lastReportedUs: this.positionUs, throughUs: session.throughUs,
+        gapMs: Math.round(now - session.updatedAt),
+      });
+      this.stop('Piano stopped reporting playback');
+      this.publish();
+    } else if (now - session.heartbeatAt >= HEARTBEAT_MS) {
+      this.send('pianoHeartbeat');
+      session.heartbeatAt = now;
+      if (session.state === 'playing' && now - session.updatedAt >= HEARTBEAT_MS) {
+        const previous = session.throughUs;
+        this.fillBetweenReports();
+        if (previous !== session.throughUs) this.publish();
+      }
+    }
+  }
+}
+
+function percentage(value) {
+  if ((typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) ||
+      !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 100) {
+    throw new Error('Expected a percentage between 0 and 100');
+  }
+  return Number(value);
+}
+
+module.exports = { Playback, VERSION };

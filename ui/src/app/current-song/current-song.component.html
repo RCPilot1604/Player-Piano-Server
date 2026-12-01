@@ -1,26 +1,29 @@
-
-<div *ngIf="song">
-    <h2>{{ song.title }}</h2>
-    <p><strong>Composer:</strong> {{ song.composer }}</p>
-    <p><strong>MIDI Path:</strong> <a [href]="song.midiPath">{{ song.midiPath }}</a></p>
-    <div class = "player-controls">
-      <div id = "playbar">
-        <button mat-icon-button aria-label="Play Pause Button" (click)="togglePlayPause()">
-          <mat-icon>{{ isPlaying ? 'pause' : 'play_arrow' }}</mat-icon>
-        </button>
-        <mat-slider class = "playback-slider"><input matSliderThumb min="0" max="100" [(ngModel)]="currentTime" (input)="seekTo()"></mat-slider>
-      </div>
-      <div id = "volumebar">
-        <button mat-icon-button aria-label="Volume Down" (mousedown)="decrementVolume()">
-          <mat-icon>volume_down</mat-icon>
-        </button>
-        <input type="range" min="0" max="100" class="volume-slider" [(ngModel)]="volume" (input)="updateVolume()" >
-        <button mat-icon-button aria-label="Volume Down" (mousedown)="incrementVolume()">
-          <mat-icon>volume_up</mat-icon>
-        </button>
-      </div>
-    </div>
+<div class="track-heading">
+  <div>
+    <h2>{{ playback?.song?.title ?? 'Choose a song' }}</h2>
+    <p *ngIf="playback?.song as song; else chooseSong">{{ song.composer }}</p>
+    <ng-template #chooseSong><p>Select a track from the <a href="#library-heading">song library</a>.</p></ng-template>
+  </div>
+  <div class="track-actions" *ngIf="playback">
+    <p class="device-status" role="status" [class.connected]="playback.deviceConnected">
+      {{ playback.deviceConnected ? 'Piano connected' : 'Piano disconnected' }}
+    </p>
+    <a class="library-jump" *ngIf="playback.song" href="#library-heading">Song library</a>
+  </div>
 </div>
-<div *ngIf="!song">
-    <p>No song selected.</p>
+<div class="transport" *ngIf="playback?.song as song">
+  <button class="primary transport-play" type="button" (click)="togglePlayPause()" [disabled]="!playback?.deviceConnected">
+    {{ playback?.state === 'paused' ? 'Play' : 'Pause' }}
+  </button>
+  <label class="position">
+    Position
+    <input #position type="range" min="0" max="100" step="any" [value]="playback?.visualization ? 0 : playback?.position ?? 0"
+      (change)="seekTo(position.value)">
+  </label>
+  <label class="volume">
+    Volume
+    <input #volume type="range" min="0" max="100" [value]="playback?.volume ?? 50"
+      (change)="setVolume(volume.value)">
+  </label>
+  <a class="midi-link" [href]="songs.midiUrl(song.id)">MIDI file</a>
 </div>

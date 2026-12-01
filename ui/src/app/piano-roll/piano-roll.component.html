@@ -1,0 +1,20 @@
+<section class="cabinet" aria-labelledby="roll-heading">
+  <div class="roll-toolbar">
+    <div>
+      <h3 id="roll-heading">Piano roll</h3>
+      <p class="scroll-hint">Scroll for more keys.</p>
+    </div>
+    <label class="zoom">Tile zoom
+      <input type="range" min="0.5" max="2" step="0.1" value="1" #zoom (input)="setZoom(zoom.value)">
+    </label>
+  </div>
+  <div class="stage">
+    <p class="status" role="status" [hidden]="!status">{{ status }}</p>
+    <div class="viewport" #viewport tabindex="0" role="region" aria-label="88-key keyboard and falling notes">
+      <div class="instrument">
+        <canvas #roll class="notes" aria-label="Scheduled falling notes"></canvas>
+        <canvas #keyboard class="keyboard" aria-label="Piano key highlights" (click)="selectKey($event)"></canvas>
+      </div>
+    </div>
+  </div>
+</section>

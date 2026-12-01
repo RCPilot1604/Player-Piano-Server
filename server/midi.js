@@ -1,0 +1,72 @@
+const { parseMidi } = require('midi-file');
+
+const DEFAULT_TEMPO = 500_000;
+const MAX_SCORE_US = 24 * 60 * 60 * 1_000_000;
+
+function readTimeline(bytes) {
+  // Validate chunk boundaries before passing untrusted lengths to the parser.
+  if (bytes.length < 14 || bytes.toString('ascii', 0, 4) !== 'MThd' || bytes.readUInt32BE(4) !== 6) {
+    throw new Error('Expected a Standard MIDI File header');
+  }
+  const format = bytes.readUInt16BE(8);
+  const trackCount = bytes.readUInt16BE(10);
+  const division = bytes.readUInt16BE(12);
+  if (format > 1 || !division || division & 0x8000 || !trackCount || (format === 0 && trackCount !== 1)) {
+    throw new Error('Expected MIDI format 0 or 1 with ticks per quarter note');
+  }
+  let offset = 14;
+  for (let track = 0; track < trackCount; track++) {
+    if (offset + 8 > bytes.length || bytes.toString('ascii', offset, offset + 4) !== 'MTrk') {
+      throw new Error('Missing MIDI track');
+    }
+    offset += 8 + bytes.readUInt32BE(offset + 4);
+    if (offset > bytes.length) throw new Error('Truncated MIDI track');
+  }
+  if (offset !== bytes.length) throw new Error('Unexpected data after MIDI tracks');
+
+  const { tracks } = parseMidi(bytes);
+  const ordered = [];
+  let endTick = 0;
+  for (const track of tracks) {
+    if (track.at(-1)?.type !== 'endOfTrack') throw new Error('Missing MIDI end-of-track event');
+    let tick = 0;
+    for (const event of track) {
+      tick += event.deltaTime;
+      if (!Number.isSafeInteger(tick) || event.deltaTime < 0) throw new Error('Invalid MIDI tick');
+      if (event.type === 'setTempo' || event.type === 'noteOn' || event.type === 'noteOff') {
+        ordered.push({ tick, event });
+      }
+    }
+    endTick = Math.max(endTick, tick);
+  }
+
+  // Stable sort keeps events in their original order inside each track at a tie.
+  ordered.sort((a, b) => a.tick - b.tick);
+  let tempo = DEFAULT_TEMPO;
+  let lastTick = 0;
+  let numerator = 0n;
+  const ticksPerBeat = BigInt(division);
+  const events = [];
+
+  function advance(tick) {
+    numerator += BigInt(tick - lastTick) * BigInt(tempo);
+    lastTick = tick;
+    const timeUs = Number(numerator / ticksPerBeat);
+    if (timeUs > MAX_SCORE_US) throw new Error('MIDI duration exceeds 24 hours');
+    return timeUs;
+  }
+
+  for (const { tick, event } of ordered) {
+    const timeUs = advance(tick);
+    if (event.type === 'setTempo') {
+      if (event.microsecondsPerBeat < 1) throw new Error('Invalid MIDI tempo');
+      tempo = event.microsecondsPerBeat;
+    } else if (event.noteNumber >= 21 && event.noteNumber <= 108) {
+      events.push([timeUs, event.noteNumber, event.type === 'noteOff' ? 0 : event.velocity]);
+    }
+  }
+
+  return { events, durationUs: advance(endTick) };
+}
+
+module.exports = { readTimeline };

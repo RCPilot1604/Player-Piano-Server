@@ -1,7 +1,12 @@
-export interface wsdata {
-    event: string,
-    data: {
-      trackPath: string,
-      payload: any
-    }
+import { SongEntry } from '../song-entry';
+import { VisualizationState } from '../piano-roll/timeline';
+
+export interface PlaybackState {
+  song: SongEntry | null;
+  state: 'paused' | 'buffering' | 'armed' | 'playing';
+  position: number;
+  volume: number;
+  deviceConnected: boolean;
+  error: string | null;
+  visualization?: VisualizationState;
 }

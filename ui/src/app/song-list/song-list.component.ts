@@ -1,84 +1,110 @@
-import { Component, inject, Output } from '@angular/core';
+import { AfterViewInit, Component, DestroyRef, ViewChild, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SongEntry } from '../song-entry';
 import { SongComponent } from '../song/song.component';
 import { SongsService } from '../songs.service';
-import { NgForOf } from '@angular/common';
+import { NgForOf, NgIf } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { MatDialog } from '@angular/material/dialog';
-import { FormsModule, FormGroup, FormControl, ReactiveFormsModule } from '@angular/forms';
+import { AddSongDialogComponent } from '../add-song-dialog/add-song-dialog.component';
+import { AddCategoryDialogComponent } from '../add-category-dialog/add-category-dialog/add-category-dialog.component';
 import { CurrentSongComponent } from '../current-song/current-song.component';
 import { CategoryService } from '../categories.service';
 import { WebsocketService } from '../current-song/websocket.service';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
-import { MatToolbarModule } from '@angular/material/toolbar';
-import { MatSelectModule } from '@angular/material/select';
-import { MatOption } from '@angular/material/core';
-import { MatList } from '@angular/material/list';
-import {MatDivider, MatDividerModule} from '@angular/material/divider';
+import { PlaybackState } from '../current-song/wsdata';
+import { PianoRollComponent } from '../piano-roll/piano-roll.component';
+import { serverUrl } from '../server-url';
 @Component({
   selector: 'app-song-list',
-  imports: [CurrentSongComponent, SongComponent, NgForOf, FormsModule, ReactiveFormsModule, MatFormFieldModule, 
-        MatInputModule, MatSelectModule, MatOption, MatToolbarModule, MatList, MatDividerModule],
-  providers: [SongsService, WebsocketService, CategoryService],
+  imports: [CurrentSongComponent, SongComponent, PianoRollComponent, NgForOf, NgIf, FormsModule],
   templateUrl: './song-list.component.html',
   styleUrl: './song-list.component.css'
 })
-export class SongListComponent {
+export class SongListComponent implements AfterViewInit {
+  @ViewChild(CurrentSongComponent) private currentSong?: CurrentSongComponent;
+  @ViewChild(PianoRollComponent) private pianoRoll?: PianoRollComponent;
+  readonly httpBase = serverUrl('http');
   songs: SongEntry[] = [];
-  filteredSongs: SongEntry[] = [];
+  visibleSongs: SongEntry[] = [];
+  categories: string[] = [];
   songsService: SongsService = inject(SongsService);
   websocket: WebsocketService = inject(WebsocketService);
-  currentSong: SongEntry | null = null;
-  dialog: MatDialog = inject(MatDialog);
-  categories: string[] = [];
-  selectedCategory: string = 'All';
-  searchText: string = '';
-  
-  constructor(private categoryService: CategoryService,
-  ) {
-    this.songs = [];
-  }
-  
+  playback: PlaybackState | null = null;
+  error: string | null = null;
+  private searchQuery = '';
+  private searchMode = 'all';
+  private destroyRef = inject(DestroyRef);
+  private dialog = inject(MatDialog);
+  constructor(private categoryService: CategoryService) {}
+
   ngOnInit() {
     this.refreshSongs();
     this.refreshCategories();
-    this.websocket.fromEvent('loadMidiUpdate').subscribe((data) => {
-      this.currentSong = data;
+    this.websocket.fromEvent<PlaybackState>('playbackState')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(state => {
+        this.playback = state;
+        this.error = state.error;
+      });
+    this.websocket.fromEvent<string>('playbackError')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(message => this.error = message);
+    this.websocket.fromEvent('disconnect')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.playback = null;
+        this.error = 'Playback server disconnected.';
+      });
+    this.websocket.emit('getPlaybackState');
+  }
+
+  ngAfterViewInit() {
+    this.pianoRoll?.positionFrames.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(percent => this.currentSong?.showPosition(percent));
+  }
+
+  refreshSongs() {
+    this.songsService.getSong().subscribe(data => {
+      this.songs = data;
+      this.search(this.searchQuery, this.searchMode);
     });
   }
 
-  filterSongs() {
-    console.log(this.searchText);
-    if (this.selectedCategory == 'All') {
-      this.filteredSongs = this.songs;
-    } else {
-      this.filteredSongs = this.songs.filter(song => song.category == this.selectedCategory);
-    }
-    if (this.searchText == '') {
-      this.filteredSongs = this.filteredSongs;
-    } else {
-      this.filteredSongs = this.filteredSongs.filter(song => song.title.toLowerCase().includes(this.searchText.toLowerCase()));
-    }
+  refreshCategories() {
+    this.categoryService.getCategories().subscribe(data => this.categories = data);
   }
-  refreshCategories(){
-    this.categoryService.getCategories().subscribe(data => {
-      this.categories = data;
-    });
-  }
-  refreshSongs() {
-    this.songsService.getSong().subscribe(data => {
-      this.songs = data as SongEntry[];
-      this.filterSongs();
+
+  search(query: string, mode: string) {
+    this.searchQuery = query.trim().toLowerCase();
+    this.searchMode = mode;
+    this.visibleSongs = this.songs.filter(song => {
+      if (mode.startsWith('category:') && song.category !== mode.slice('category:'.length)) return false;
+      const fields = mode === 'title' ? [song.title] : mode === 'composer' ? [song.composer] :
+        [song.title, song.composer, song.category];
+      return fields.some(field => field.toLowerCase().includes(this.searchQuery));
     });
   }
   deleteSong(id: number) {
-    this.songsService.deleteSong(id).subscribe((data) => {
-      console.log(data);
-    });
+    this.songsService.deleteSong(id).subscribe(() => this.refreshSongs());
   }
 
   onSongClicked(song: SongEntry) {
-    this.currentSong = song;
-    this.websocket.emit('loadMidi', song);
+    this.websocket.emit('loadMidi', song.midiPath);
+  }
+
+  openAddSongDialog(): void {
+    const dialog = this.dialog.open(AddSongDialogComponent, {
+      width: '28rem', maxWidth: 'calc(100vw - 1.5rem)', maxHeight: '90dvh', ariaLabelledBy: 'add-song-heading',
+    });
+    dialog.componentInstance.songAdded.subscribe(() => this.refreshSongs());
+  }
+
+  openAddCategoryDialog(): void {
+    const dialog = this.dialog.open(AddCategoryDialogComponent, {
+      width: '25rem', maxWidth: 'calc(100vw - 1.5rem)', maxHeight: '90dvh', ariaLabelledBy: 'add-category-heading',
+    });
+    dialog.afterClosed().subscribe(added => {
+      if (added) this.refreshCategories();
+    });
   }
 }

@@ -1,38 +1,181 @@
-# Verification plan
+# WebSocket playback verification
 
-## Frontend
+## Reproduce the build
 
-Run from `ui/` on the branch under test. Use the lockfile to install dependencies and make a browser build. The repository's Karma specs are lightweight component-creation checks. Add mock HTTP and Socket.IO coverage for the behaviors below when changing them.
+Use Node.js 22. From the server repository, run `npm --prefix server ci` and `npm --prefix ui ci`. The new backend has its own lockfile under `server/` so older tracked dependencies at the repository root are independent of the application.
 
-```sh
-npm ci
-npm run build
-npm test -- --watch=false --browsers=ChromeHeadless
-npm start
+```powershell
+npm --prefix server start
+npm --prefix ui start -- --host 0.0.0.0
+npm --prefix server test
+npm --prefix ui run build
+npm --prefix ui test -- --watch=false --browsers=ChromeHeadless
 ```
 
-Use a browser with narrow phone and desktop viewports, an isolated library with two categories and songs, and a local test backend or fixture server that matches this branch's contract. Use Chrome or Chromium for the headless suite.
+The browser defaults to HTTP port 3000 and Socket.IO port 1234 on the browser page's hostname. Use `PIANO_HTTP_PORT`, `PIANO_SOCKET_PORT`, `PIANO_BIND`, and `PIANO_UI_ORIGIN` on the server and the `piano-http-url` and `piano-socket-url` meta tags in the browser when the deployment differs. Use `PIANO_DB` and `PIANO_MIDI_DIR` for disposable bench data. The local service assumes a trusted network.
 
-| Check | Pass condition |
+From the firmware project directory, run `pio run -e esp32doit-devkit-v1 -e esp32doit-devkit-v1-websocket -e esp32doit-devkit-v1-websocket-trace`. The BLE environment pins Arduino-BLE-MIDI to `38393e1a095bc14aca4c889a1351d59a406d0527` and NimBLE-Arduino to 2.6.0. For Wi-Fi, define `PIANO_WIFI_SSID`, `PIANO_WIFI_PASSWORD`, `PIANO_SERVER_HOST`, and optionally `PIANO_SERVER_PORT` in the firmware worktree's ignored `Player Piano/include/Passwords.h`.
+
+Run the firmware buffer tests from the firmware project directory in a Visual Studio x64 Developer Command Prompt:
+
+```cmd
+cl /nologo /EHsc /std:c++17 /Iinclude /Fo"%TEMP%\piano-buffer.obj" /Fe"%TEMP%\piano-buffer.exe" test\web_playback_buffer.cpp
+"%TEMP%\piano-buffer.exe"
+```
+
+## Device protocol v1
+
+The device joins the default Socket.IO namespace. The server invites registration with `pianoIdentify {v}`. The device replies `deviceHello {v}` and the server responds `deviceWelcome {v}`. The server accepts one registered device at a time. Browser connections share the server playback snapshot.
+
+| Server to device | Payload in addition to `v: 1` and `id` |
 | --- | --- |
-| FE1 · Library | Render empty and populated libraries. Verify available title/category filters, category creation and refreshed song metadata after upload. Simulate failed reads and writes. |
-| FE2 · File upload | Assert the multipart fields `title`, `composer`, `category`, `midiPath` and `midiFile`. Exercise both valid extensions, missing metadata, an invalid replacement file after a valid selection, cancellation and retry after failure. Each attempt should send a single current set of fields. |
-| FE3 · Player | With no song, show the empty state. With a selected song, assert the branch's exact `loadMidi` payload, play/pause events, seek inputs at 0 and 100, and volume at 0 and 100. Confirm incoming state drives the controls where wired. |
-| FE4 · Multi-client | Open two sessions, load a song, change controls in each, and disconnect/reconnect one. For the shared playback requirement, verify both sessions converge on the same authoritative selection, position, play state and volume without duplicated commands. |
-| FE5 · Usability | Complete song selection, upload and playback from both viewport sizes. Check that dialogs, sliders and buttons remain reachable and usable with touch and keyboard. |
+| `pianoPrepare` | `positionUs`, `durationUs`, `volume` |
+| `pianoBatch` | `sequence` starting at zero, `throughUs`, and up to 32 events as `[scoreUs, note, velocity]`. A zero velocity means release. The watermark only advances after all events through it have been sent. |
+| `pianoArm`, `pianoStop`, `pianoHeartbeat` | No additional fields |
+| `pianoVolume` | `volume` as an integer percent |
 
-On `main`, use HTTP port 3000 and Socket.IO port 1234. The client targets a fixed LAN address, so point a disposable UI checkout at the fixture endpoints for local testing. Verify the song list combines title and category filters. Verify that `loadMidi` carries a song object; exercise `loadMidiUpdate`, `playUpdate`, `timeUpdate`, `seekUpdate` and `volumeUpdate`. Include a regression check for whether the list refreshes after adding a song, since the root dialog launcher currently has no refresh callback.
+The device sends `deviceStatus {v, id, state, positionUs, reason?}`, with state `armed`, `playing`, `ended`, or `fault`. The ESP32 ignores stale sessions and duplicate sequence numbers. A sequence gap, late deadline, overfull queue, disconnect, or heartbeat timeout cancels the session and releases active outputs. Pause and seek start from a new session when playback resumes. Natural completion executes final-tick releases before clearing outputs.
 
-## Server
+## Bench procedure
 
-This branch needs the matching external NestJS implementation for live server tests. A test double can verify the Angular contract independently. With the deployed backend and disposable storage, run these tests.
+1. Claim the ESP32 through the firmware coordinator. Keep actuator power disconnected for the USB bench. Run `node server/test/bench-fixtures.js <output-directory>` and upload the three fixtures using a disposable library.
+2. Flash `esp32doit-devkit-v1-websocket-trace` and capture serial at 460800 baud. Start the server with `PIANO_TRACE=1`. Run the zero-rest chord, dense chords, rapid repeats and missing release, and pause/seek during playback. Use a browser on the server host for the Play latency measurement.
+3. Match the server's `batchDispatch` to serial `batchReceipt` by session and sequence. Use `schedule` for score time and intended local deadline, and `pwm` for the first output attempt and its deadline. Match onsets by session, key and deadline. For cross-clock timing, use the closest low-RTT `clockProbe` records to estimate server minus device clock offset as `(sendUs + receiveUs) / 2 - deviceUs`. Treat a run with dropped trace records as incomplete.
+4. Report absolute deadline error and separate startup latency. The proposed gates are **p95 ≤5 ms** at the output marker and **≤750 ms** from Play to first output for the zero-rest chord. The `play` trace records the browser's click timestamp and the server's monotonic and epoch timestamps. If the bench has no PCA boards, the serial marker measures the software's PWM-write attempt.
+5. Verify BLE discovery, Note On/Off reception and reconnect on the same ESP32 with the pinned BLE build. Compare both transports on the physical piano, with the same calibration and scores, before switching the everyday playback path.
 
-| Check | Pass condition |
+## Tested revisions and results
+
+Tested on 29 November 2026, Asia/Singapore. This document records the two code commits verified together. The subsequent documentation commit records the results without changing the tested server code.
+
+| Repository | Base | Tested revision | Publication |
+| --- | --- | --- | --- |
+| Player Piano, `codex/websocket-playback` | `8d22039812618776066bed6c60a65d2c705096b0` | `83e4ea14b1121af994f54dca71366202a2cb532c` | Local worktree |
+| Player Piano Server, `branch-websocket-fix` | `cbdd65167ceab9d8e4bef8866f2cc02064917f91` | `5395f9605ab72265f7af2ea1eee67f072568c41c` | Local commit on the existing branch |
+| Arduino-BLE-MIDI | — | `38393e1a095bc14aca4c889a1351d59a406d0527` | Published on the fork's `branch-h2zero/NimBLE-Arduino-migration` |
+
+| Check | Outcome |
 | --- | --- |
-| SV1 · Library HTTP | GET and POST `/api/categories` use category names and GET `/api/crud` returns song records. POST a MIDI file and read it back after a restart. Verify missing fields, invalid MIDI and a missing delete ID get controlled errors and preserve existing data. |
-| SV2 · Socket contract | Connect two Socket.IO clients and verify the LAN browser can complete the handshake. Send a full song object, followed by play/pause, seek and volume. Assert the matching update events and check the state a fresh client receives. |
-| SV3 · Device output | A mock ESP32 receiver sees a single ordered note stream for both controllers. Test timing, velocity at zero and maximum volume, and the effect of a receiver disconnect. |
+| Node.js 22.22.3, `node --test server/test/*.test.js` | 9 passed, including two browser-protocol clients, disposable HTTP upload/read/delete, MIDI timing and release fixtures, stale sessions, and the Arduino Engine.IO polling-to-WebSocket upgrade. The restored library MIDI parsed to 1,396 note events. |
+| Angular production build and ChromeHeadless | Build succeeded and 4 tests passed. The 555 kB initial bundle exceeds the existing 512 kB warning threshold. |
+| PlatformIO and native playback buffer | BLE, WebSocket, and WebSocket trace environments built. The native buffer tests passed for chords, deadlines, duplicates, sequence gaps, underrun, and session invalidation. |
+| ESP32 WebSocket bench over COM3, actuator power disconnected | Three fixtures completed. Pause, seek, and resume completed. The device confirmed receipt of all 64 dispatched batches with zero dropped trace records. Every key touched in each test session ended with a zero output marker. |
+| ESP32 BLE bench | Windows discovered the piano and the ESP32 logged incoming Note On and Note Off. An initial unacknowledged write check missed the second-round notes. The acknowledged write rerun with uncached service discovery completed both rounds and reconnect. |
+| Physical piano | The same-fixture WebSocket versus BLE comparison remains the release gate. The USB bench measured software PWM-write markers. |
 
-## MIDI timing and release
+| ESP32 fixture | p95 absolute onset error | First output from host command |
+| --- | ---: | ---: |
+| Zero-rest chord | 1.82 ms | approximately 234 ms |
+| Dense chords | 3.32 ms | approximately 240 ms |
+| Rapid repeats and missing release | 0.04 ms | approximately 232 ms |
+| Pause case | 3.36 ms | approximately 228 ms |
+| Resume after seek | 3.32 ms | approximately 284 ms |
 
-Use deterministic MIDI fixtures with a single note, a simultaneous chord, rapid repeats, an overlapping same-key pair, multiple channels, a tempo change and a corrupt file. Capture a monotonic timeline for intended event time, server dispatch and receiver arrival or actuation. Use a shared clock or calibrate the clocks before computing one-way latency. Report median and p95 inter-event timing error and end-to-end latency, plus event order, loss and duplicates. Include a dense passage and reconnect during playback. Check for stuck notes and queued-event bursts on pause, seek, stop, end of song and disconnect. Use a mock or virtual receiver first, then repeat with the matching ESP32 or ALSA destination on the bench. Record hardware, network conditions, fixture and clock settings. Set release limits with bench measurements as specified in [requirements](project_requirements.md#player-piano-server-requirements).
+The zero-rest chord spread was 1.76 ms. Startup used a Socket.IO test client on the server host and midpoint clock calibration, with a 42.67 ms probe RTT for the zero-rest trial. These values pass the provisional 5 ms and 750 ms gates. Rapid repeats exercise the existing mechanical scheduling rules. The firmware recorded two onset markers from three input strikes in that fixture and a zero final output for the key.
+
+## Live browser and ESP32 follow-up
+
+On 30 November 2026 (Singapore time), automated desktop and mobile-sized Chrome sessions drove the served Angular UI, a LAN-bound backend with a disposable library, and the real ESP32 on COM3 running the trace build from firmware revision `83e4ea1`. Actuator playback on the physical piano remains the release gate.
+
+- Created a category, rejected a duplicate with a visible error, cancelled an upload, rejected an invalid extension and malformed MIDI, retried with valid MIDI, and verified the download link.
+- Verified title, composer and category filters. Wired the previously inactive search form and added Angular regression coverage. The production build and all five ChromeHeadless tests passed. The existing bundle-size budget still reports a warning.
+- Verified shared song selection, Play and Pause across clients, seek to 65%, volume synchronization, browser reload recovery, natural completion, and mute. The browser reported a server disconnect and reconnected along with the ESP32 after restart. The normal song library was restored.
+- ESP32 sessions 4, 5 and 6 received all 21 dispatched batches with no dropped trace rows. The paused session ended with zero output for all 16 touched keys. The resumed session began with score time 3,368,750 µs, after the seek point, and ended at zero for all 16 touched keys. Muted playback scheduled eight events and emitted no positive PWM markers.
+
+Local evidence is in `%TEMP%\piano-ui-e2e` as `browser-final.log`, `reconnect.log`, `server.log`, `device.log` and `device-verification.log`. The browser and firmware checks reached software PWM-write attempts.
+
+## Falling-note verification
+
+The visualization starts from `branch-websocket-fix` at `6ce2c0f`. The browser schema is additive and firmware protocol v1 is unchanged.
+
+- On Node.js 22, `node --test server/test/*.test.js` passed all 11 tests. Added coverage includes overlaps, missing releases, revision invalidation and waiting for the device's playing report.
+- The Angular production build and all nine ChromeHeadless tests passed. The initial bundle was 563.27 kB against the existing 512 kB warning budget.
+- Chrome drove the built UI against an isolated backend and a simulated Socket.IO piano. Checked initial tiles, the arming guard, scheduled key highlights, pause, seek, Tile zoom, narrow viewport scrolling at DPR 2, reload and device disconnect.
+- A 60,000-tile score matched the full visible-window scan across 500 Chrome samples. The busiest window returned 192 tiles. Indexed lookup p95 was below Chrome's timer resolution versus 0.5 ms for the full scan. This measures lookup CPU time.
+- The prior ESP32 bench evidence above covers firmware timing. Canvas-to-output alignment on the ESP32 and physical piano remains unmeasured for the new viewer.
+
+## ESP32 visualization follow-up
+
+On 30 November 2026, Chrome served the production Angular build from server commit e137356 and drove a disposable library through the real ESP32 over Socket.IO. COM3 was open for the serial capture. The fixture ran at volume zero.
+
+- The ESP32 registered, returned 18 playing snapshots and reported natural end. Chrome highlighted and cleared all three fixture notes. Play, pause and seek to 70% passed.
+- Chrome highlighted pitches 60 and 64 at the same sampled frame. The three highlights appeared approximately 19.5–20.2 ms after the crossing times estimated from the nearest device-backed playback snapshots. This estimate includes browser sampling and socket timing. It has no synchronized serial reference.
+- The server dispatched 12 batches for the first session. COM3 returned no trace rows during this run, so batch receipt and canvas-to-PWM timing remain unverified. The muted fixture did not test key travel or audible playback.
+- The normal library and prior control state were restored. The ESP32 reconnected. Capture files are in the local temporary directory piano-tile-hardware-091639 as browser.json, device-progress.json and server.json.
+
+## Playback and canvas stability
+
+On 30 November 2026 the running localhost backend showed a connected ESP32 and a paused session with the error “Piano stopped reporting playback.” The reason for the missing device reports remains unverified on hardware.
+
+- On Node.js 22, the server suite passed 12 tests, including bounded buffer refill during late progress reports and the device timeout. Angular production build and all 10 ChromeHeadless tests passed. The build still warns about the existing bundle budget.
+- The built UI ran against a disposable backend and Socket.IO piano in Chrome at 390 px and DPR 2. Tile loading and the timeout message kept the canvas at the same dimensions and position. Both canvas and position slider advanced across a 420 ms gap. A late position report caused no backward movement. Pause, seek and the hard timeout passed.
+- This verification left the user's live playback services in place. The updated server's behavior during the original hardware session remains unverified.
+
+## Live replay of the reported stop
+
+On 30 November 2026 the live backend still served a playback snapshot without the sent-through watermark added in ce5f869. It showed the 86.79 s score paused at 18.66 s with “Piano stopped reporting playback.” Analysis of the score found 1,396 events, with at most 26 in any 750 ms window and 40 in any 1,250 ms window.
+
+A muted replay on that same live backend and ESP32 reproduced a device-reported “Piano playback underrun” near 0.80 s. The server delivered nine playing snapshots. The longest gap was 542 ms, followed by two position reports less than one millisecond apart. The ESP32 stayed registered. COM3 produced no serial trace markers. The original position and volume were restored without restarting either service. Timing evidence is in the local temporary directory piano-live-stall-220218.
+
+A replay of the same MIDI schedule in a simulated device completed with regular progress on both revisions. With an 850 ms reporting gap the old revision ran out of buffered score and ce5f869 completed. A 1,500 ms reporting gap exhausted both revisions before recovery. The simulator models delayed reports and prompt delivery of outbound batches. The mitigation still needs a live test on this device.
+
+After the backend restarted at ce5f869, the same muted replay stopped again. The server reported “Piano stopped reporting playback” while the ESP32 remained registered. The last directly reported position visible in the snapshot series was approximately 0.70 s. The following buffer-refill snapshots advanced the estimate to 1.31 s, and the paused snapshot was at 1.95 s. The replay restored the prior paused position and volume. COM3 again produced no trace rows. Capture: local temporary directory piano-updated-stall-220412.
+
+The follow-up diagnostics under PIANO_TRACE=1 emit deviceStatusAccepted, deviceStatusRejected and deviceProgressTimeout alongside batchDispatch. These records distinguish no incoming report from reports the server rejected. Compare the last accepted position, sent-through position and report gap with any firmware trace. The 12 server tests passed, including rejection and timeout diagnostics. The restarted hardware replay preceded this additional instrumentation.
+
+## Root-cause replay on COM3
+
+On 30 November 2026 the original 86.787 s, 1,396-event score was copied into a disposable library. The trace firmware was reflashed with esptool's upload verification on COM3. The original firmware revision 83e4ea1 and server 1120b66 completed three muted baseline replays on the LAN, with all 2,576 dispatched batches received and all 4,188 scheduled events recorded. The longest observed report gap across those runs was 415 ms. This did not reproduce the original stall under ordinary conditions after reflash.
+
+Paired diagnostics f15ee00 (firmware) and 00728be (server) distinguish batches received by the network task from batches accepted by the scheduler. With a bench TCP relay holding server-to-device traffic for 950 ms about 3 s into the same score, the ESP32 stopped at score time 3,751,082 µs. It had accepted through 3,751,045 µs and identified the fault as buffer exhaustion. The next batch reached its network task after the fault. The server had already dispatched through 4,451,251 µs. This proves that dispatch alone does not keep the device buffer full. The injected delay reproduced the buffer-exhaustion mechanism. The source of the intermittent delay in the original uninstrumented run has not been established.
+
+Server 94966a3 increases the startup target from 500 ms to 1.5 s and the refill target from 750 ms to 2 s. It coalesces small advances into 250 ms refills, sends the final watermark promptly, and limits outstanding MIDI events to the ESP32's 1,024-event queue. The firmware's 500 ms minimum and 1.5 s watchdog are unchanged. The browser protocol and device protocol remain v1.
+
+### Hardware verification of the fix
+
+The tested pair is server 94966a3 on branch-websocket-fix and firmware f15ee00 on codex/websocket-playback. Esptool verified the trace firmware on COM3. The user confirmed actuator power was disconnected. Full-volume tests exercised firmware PWM output markers.
+
+| Trial | Result |
+| --- | --- |
+| Three full-volume replays with 950 ms server-to-ESP32 delay | All three reached 86,786.71 ms. Each accepted all 284 batches, scheduled all 1,396 events, and ended with zero recorded PWM for every touched key. Positive PWM marker p95 absolute deadline error was 1.53–1.56 ms. No serial trace rows were dropped. |
+| Production Angular in Chrome, same hardware and score, 950 ms delay in both directions | Playback finished. The largest gap in accepted device progress was 962 ms. Across 1,741 browser samples there was no backward playhead motion and the longest flat interval during playback was 50.3 ms. The canvas bounds stayed fixed. Pause, seek and resume passed. First PWM marker followed Play by about 237 ms, estimated from the closest low-RTT clock probe. |
+| 2.1 s server-to-ESP32 outage at full volume | The ESP32 stopped with “Piano heartbeat timed out” and all observed outputs were released. Late arrivals did not revive the old session. |
+| Regression and build suites | All 14 Node tests, all 10 ChromeHeadless tests, native C++ buffer tests, Angular production build and PlatformIO BLE, WebSocket and WebSocket-trace builds passed. The Angular production build retains its existing bundle warning. |
+
+The controlled TCP relay paused reads on the downstream TCP leg immediately after the first progress snapshot at or after 3 s. The Chrome trial paused both relay legs. The relay and log captures are local in the Windows temporary directory piano-rca-20261130. Relevant trial folders are baseline, baseline-delay, candidate-delay, chrome-bidirectional and candidate-long-outage. Each records the server event stream, filtered COM3 trace, playback snapshots, and the terminal result. The Chrome trial also records sampled slider positions. Actuator travel and acoustic timing were outside this power-off bench.
+
+## Follow-up link stress and firmware sender
+
+Paired COM3 and server traces localized large report gaps to the socket path. Firmware 747abf5 adds the queue and socket-write timestamps. Firmware a51950b sends the complete Socket.IO event as a WebSocket text frame. Four A/B runs and a fifth full-volume timestamped run completed the original score. The live server remains on the bounded-buffer fix in 94966a3. See the [timestamped latency investigation](../2026-11-30_224441_latency_investigation_findings.md) for the exact metrics, capture paths and remaining attribution limits.
+
+## Main integration and final stress test
+
+On 30 November 2026, HTTPS pulls verified server main at 60f84bd and branch-websocket-fix at 7418d43 before integration. Server merge c49d8e7 preserves main's Material toolbar and library dialogs and uses the tested WebSocket playback implementation. A fresh installation starts with an empty library and creates local data on the first write. The local runtime library was restored from a verified copy after switching branches. Both firmware and server main were current before integration. Neither pulled main contained the in-progress Actions workflows at the time of this test.
+
+The server test tree was f61bfee5ad393679aad2b54deb0174ace9ceeb53. It matches the c49d8e7 merge tree. The paired firmware is a51950b, reflashed and verified by esptool on COM3. All 14 Node and 10 ChromeHeadless tests passed, along with a separate Chrome smoke test of fresh library initialization, category creation, MIDI upload, filtering and selection. All three PlatformIO builds passed. Angular production build passed with its bundle warning. The integrated Material UI bundle was 751.35 kB against the existing 512 kB warning threshold.
+
+| Hardware trial | Result |
+| --- | --- |
+| Original 86.787 s score | Four bidirectional holds of 950–1,100 ms. The ESP32 accepted all 282 batches and scheduled all 1,396 events. Positive PWM marker p95 absolute deadline error was 1.421 ms. Chrome Play to first marker was approximately 217 ms. |
+| Dense 44 s tempo-change fixture, two runs | Four bidirectional holds per run. The ESP32 accepted all 289 batches and scheduled all 6,383 events each time. Positive PWM marker p95 was 4.973 ms and 4.975 ms, close to the provisional 5 ms limit. Chrome Play to first marker was approximately 242 ms and 267 ms. |
+| 2.1 s downstream hold | Firmware watchdog stopped the session and all recorded outputs returned to zero. No late arrivals revived the session. |
+
+Two Chrome clients covered desktop and a 390 px layout at DPR 2. The mobile client reloaded during playback and recovered the shared state. Both clients exercised pause, seek and resume. There was no backward playhead motion. The longest sampled flat interval was 50.2 ms and canvas bounds stayed fixed. All completed playback sessions ended with zero recorded PWM on every touched key. The tests measured controller output markers with actuator power off.
+
+TShark 4.6.10 captured the ESP32 playback TCP flow through Npcap on Ethernet. It decoded and matched 1,354 device progress frames across the original score, first dense run and watchdog scenario. In the largest original-score gap, frames reached the host 389.31 ms apart although the ESP32 finished its writes 101.53 ms apart. Wireshark flagged one host-side TCP retransmission in that window. This locates the additional 287.78 ms before host packet capture for that interval. It does not identify the underlying Wi-Fi or access-point cause. No TCP zero-window markers were flagged in the three captures. Timing evidence and the scoped packet capture are in the local Windows temporary directory piano-websocket-release. The packet capture is local bench evidence.
+
+## Cosmetic upgrade verification
+
+On 30 November 2026 (Singapore time), Studio on `branch-cosmetic-upgrades` was built from merged server main `c01ccac`. The production build succeeded on Node.js 24.13.0 with a 549.05 kB initial bundle and the existing 512 kB warning. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` passed all 10 tests.
+
+Chrome 158 drove the production UI against a loopback backend, a disposable MIDI library, and a simulated Socket.IO piano. Checked system appearance changes, explicit light and dark selection, and persistence after refresh. Composer and category filtering, keyboard-range scrolling, the mobile player and library links, song selection, MIDI download and upload, duplicate-category and invalid-file feedback, modal cancel and landscape scrolling, Tile zoom, Play, Pause, seek, volume, and device disconnect passed. Checked for page overflow at 320, 390, 740, 768, 1024, and 1440 CSS px, including phone landscape. The scope of this run was browser behavior and the shared playback protocol with the simulator.
+
+The Studio, Walnut, and Signal palettes are in `ui/src/_player-theme.scss` on `branch-cosmetic-upgrades`, `branch-cosmetic-upgrades-walnut`, and `branch-cosmetic-upgrades-signal`, respectively. Local previews use `npm --prefix ui start`. Chrome captures are in the Windows temporary folder `player-piano-theme-reviews`.
+
+## Walnut cabinet finish
+
+On 1 December 2026 (Singapore time), the Walnut branch gained a veneer frame, ivory and dark wood key faces, a felt-colored strike line, and brass accents. The walnut texture is a 71,536-byte WebP built as a separate Angular asset. The displayed texture and key colors were checked in Chrome.
+
+The production build and all 10 Angular ChromeHeadless tests passed. The build reported the existing initial-bundle warning at 551.53 kB. The Chrome smoke test at 320–1440 CSS px passed on the disposable library and simulated piano, including phone landscape, appearance persistence, search and categories, MIDI upload and download, Play and Pause, volume, seeking, zoom measured at a known chord, and disconnect and reconnect. The screenshots are in the Windows temporary folder player-piano-ux-review as walnut-cabinet-desktop-light.png and walnut-cabinet-mobile-dark.png.
+
+The veneer at ui/src/walnut-veneer.webp was generated with the built-in ImageGen tool and resized for the web. The generation prompt was “Use case: photorealistic-natural. Asset type: background material for a classic walnut piano cabinet in a web interface. A flat edge-to-edge macro photograph of one continuous sheet of mid-brown dark American walnut veneer, horizontal open grain with subtle long wavy cathedral patterns and fine dark pores. Satin oil finish, warm chestnut and dark cocoa tones, natural tonal variation visible under gentle perfectly diffuse lighting. Straight-on 2D orthographic scan, landscape, grain runs left to right through the whole image. No object edges, seams, boards, knots, bright reflections, cast shadows, text or watermark. This will be cropped to narrow horizontal rails.”
