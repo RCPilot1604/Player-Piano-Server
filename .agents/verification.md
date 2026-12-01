@@ -29,6 +29,21 @@ On 1 December 2026 (Singapore time), on `main` with Node.js 24.13.0, `npm --pref
 
 `npm --prefix ui run build` passed with the existing initial-bundle budget warning. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` passed all 10 tests. `npm --prefix server test` passed all 14 tests. A production Chrome smoke test with a disposable backend and simulated piano covered song selection, playback, pause, seek, volume, upload, and device disconnect.
 
+## GitHub Actions and Synology release
+
+On 1 December 2026 (Singapore time), on `branch-github-cicd`, the following passed locally.
+
+| Command or check | Result |
+| --- | --- |
+| `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` | 10 tests passed |
+| `npm --prefix server test` | 14 tests passed |
+| `npm --prefix ui run build -- --configuration production --source-map=false` | Build passed with the existing 500 kB initial-bundle budget warning at 573.84 kB |
+| `python -B -m unittest discover -s deploy/synology -p 'test_*.py'` | 5 tests passed, including activation order, rollback, and interrupted activation recovery |
+| `actionlint .github/workflows/synology.yml` and `bash -n` | Workflow and shell steps passed |
+| `python -B deploy/validate-site.py ui/dist/ui/browser` and Gitleaks | Browser allowlist and the local Git history, deployment files, backend tree, and browser build passed |
+
+The local application checks used Node.js 24.13.0. The workflow uses Node.js 22.23.5 and an ARM64 GitHub runner for the container build and smoke test. Verify the image build, HTTPS WebDAV transfer, and real activation receipt on the first GitHub run after the [NAS setup](../deploy/synology/README.md).
+
 ## Device protocol v1
 
 The device joins the default Socket.IO namespace. The server invites registration with `pianoIdentify {v}`. The device replies `deviceHello {v}` and the server responds `deviceWelcome {v}`. The server accepts one registered device at a time. Browser connections share the server playback snapshot.
