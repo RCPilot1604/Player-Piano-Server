@@ -23,6 +23,12 @@ cl /nologo /EHsc /std:c++17 /Iinclude /Fo"%TEMP%\piano-buffer.obj" /Fe"%TEMP%\pi
 "%TEMP%\piano-buffer.exe"
 ```
 
+## UI dependency audit
+
+On 1 December 2026 (Singapore time), on `main` with Node.js 24.13.0, `npm --prefix ui ci` passed after the Angular 21 update. The live `npm --prefix ui audit` moved from 82 findings to zero. Live `npm audit` and `npm audit --omit=dev` reported zero findings in both `ui/` and `server/`.
+
+`npm --prefix ui run build` passed with the existing initial-bundle budget warning. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` passed all 10 tests. `npm --prefix server test` passed all 14 tests. A production Chrome smoke test with a disposable backend and simulated piano covered song selection, playback, pause, seek, volume, upload, and device disconnect.
+
 ## Device protocol v1
 
 The device joins the default Socket.IO namespace. The server invites registration with `pianoIdentify {v}`. The device replies `deviceHello {v}` and the server responds `deviceWelcome {v}`. The server accepts one registered device at a time. Browser connections share the server playback snapshot.
