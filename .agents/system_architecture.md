@@ -1,6 +1,6 @@
 # Player Piano Server architecture
 
-Branch `branch-websocket-fix` uses the Angular browser client and a NestJS backend in `server/`. The server owns the selected song, playback state and volume. The ESP32 owns playback deadlines and actuator output.
+Branch `branch-auto-calibration` uses the Angular browser client and a NestJS backend in `server/`. The server owns the selected song, playback state and volume. The ESP32 owns playback deadlines and actuator output.
 
 | Boundary | Behavior |
 | --- | --- |
@@ -11,6 +11,10 @@ Branch `branch-websocket-fix` uses the Angular browser client and a NestJS backe
 | Firmware | The WebSocket build consumes the versioned device protocol. The network task handles Socket.IO and JSON. The playback loop owns the buffer, note command queues, and PCA9635 writes. |
 
 The browser commands are `loadMidi`, `play`, `pause`, `seek` (numeric percent), and `volume` (string or numeric percent). It receives `timeUpdate` (numeric percent) and `playbackState` (song, state, position, volume, device status and error). Command errors are sent as `playbackError`.
+
+The Calibration menu opens a same-origin panel served at /calibration by the backend. It captures mono audio in the browser with software gain, noise suppression and echo cancellation disabled. An AudioWorklet computes short K-weighted energy frames. The browser sends only strike measurements and trial decisions. The server coordinates one calibration run at a time and persists manual limits, raw phase measurements, the current loudness fit and bounceback outcomes in acoustic-calibration.json by default.
+
+The ESP32 advertises acoustic calibration during registration. The server adds a compact per-key profile to playback preparation when supported, preserving the existing MIDI timing and velocity fields. The ESP32 applies the current volume to the per-key inverse loudness lookup as it schedules strikes. Firmware without that capability continues to use its local settings.
 
 See the [verification document](verification.md) for setup, the wire contract, the tested repository revisions, and the bench procedure.
 

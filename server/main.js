@@ -1,14 +1,26 @@
 require('reflect-metadata');
 
 const path = require('node:path');
+const { readFile } = require('node:fs/promises');
 const { createServer } = require('node:http');
-const { Module, Controller, Body, Param, Req, Get, Post, Delete, StreamableFile, NotFoundException } =
+const { Module, Controller, Body, Param, Req, Get, Post, Delete, StreamableFile, NotFoundException, BadRequestException } =
   require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const { Server } = require('socket.io');
 const multer = require('multer');
 const { Library, MAX_MIDI_BYTES } = require('./library');
 const { Playback, VERSION } = require('./playback');
+const { AcousticCalibration } = require('./acoustic-calibration');
+
+const calibrationAssets = new Map([
+  ['panel.js', ['calibration-panel.js', 'text/javascript']],
+  ['meter.js', ['calibration-meter.js', 'text/javascript']],
+  ['style.css', ['calibration.css', 'text/css']],
+]);
+
+async function serveCalibrationAsset(file, type) {
+  return new StreamableFile(await readFile(path.join(__dirname, file)), { type });
+}
 
 async function start({
   host = process.env.PIANO_BIND ?? '0.0.0.0',
@@ -17,6 +29,7 @@ async function start({
   origin = process.env.PIANO_UI_ORIGIN ?? '*',
   database = process.env.PIANO_DB ?? path.join(__dirname, '..', 'db.json'),
   midiDirectory = process.env.PIANO_MIDI_DIR ?? path.join(__dirname, '..', 'assets', 'midi'),
+  calibrationFile = process.env.PIANO_CALIBRATION_FILE ?? path.join(path.dirname(database), 'acoustic-calibration.json'),
   logger,
 } = {}) {
   const library = new Library(database, midiDirectory);
@@ -28,6 +41,9 @@ async function start({
     io.to('browser').emit('timeUpdate', snapshot.position);
   };
   const playback = new Playback(library, publish);
+  const calibration = new AcousticCalibration(playback, calibrationFile);
+  await calibration.load();
+  playback.acousticCalibration = calibration;
   const tracing = process.env.PIANO_TRACE === '1';
   let lastProbe = 0;
 
@@ -42,6 +58,7 @@ async function start({
         socket.disconnect();
         return;
       }
+      socket.data.acousticCalibration = data.acousticCalibration;
       socket.leave('browser');
       socket.emit('deviceWelcome', { v: VERSION });
     });
@@ -55,7 +72,11 @@ async function start({
         }));
       }
     });
-    socket.on('disconnect', () => playback.detach(socket));
+    socket.on('deviceCalibration', data => calibration.reply(socket, data));
+    socket.on('disconnect', () => {
+      calibration.disconnect(socket);
+      playback.detach(socket);
+    });
 
     const controls = {
       loadMidi: value => playback.load(value),
@@ -130,8 +151,48 @@ async function start({
     route(prototype, name, Object.getOwnPropertyDescriptor(prototype, name));
   }
   Controller('api')(LibraryController);
+  class CalibrationController {
+    page() { return serveCalibrationAsset('calibration.html', 'text/html; charset=utf-8'); }
+
+    asset(name) {
+      if (!calibrationAssets.has(name)) throw new NotFoundException();
+      return serveCalibrationAsset(...calibrationAssets.get(name));
+    }
+
+    status(note) { return this.execute(() => calibration.status(Number(note))); }
+    limits(body) { return this.execute(async () => { await calibration.limits(body); return { ok: true }; }); }
+    begin(body) { return this.execute(() => calibration.begin(body)); }
+    next(body) { return this.execute(() => calibration.next(body)); }
+    sample(body) { return this.execute(() => calibration.record(body)); }
+    audition(body) { return this.execute(() => calibration.audition(body)); }
+    stop(body) {
+      if (calibration.run?.id === body?.id && calibration.run) calibration.cancel();
+      return { ok: true };
+    }
+    export() { return calibration.state; }
+
+    async execute(run) {
+      try { return await run(); }
+      catch (error) { throw new BadRequestException(error.message); }
+    }
+  }
+
+  const calibrationRoutes = [
+    ['page', Get('calibration')],
+    ['asset', Get('calibration/:name'), Param('name')],
+    ['status', Get('api/calibration/status/:note'), Param('note')],
+    ['export', Get('api/calibration/export')],
+    ...['limits', 'begin', 'next', 'sample', 'audition', 'stop'].map(name =>
+      [name, Post('api/calibration/' + name), Body()]),
+  ];
+  for (const [name, route, argument] of calibrationRoutes) {
+    const prototype = CalibrationController.prototype;
+    if (argument) argument(prototype, name, 0);
+    route(prototype, name, Object.getOwnPropertyDescriptor(prototype, name));
+  }
+  Controller()(CalibrationController);
   class AppModule {}
-  Module({ controllers: [LibraryController] })(AppModule);
+  Module({ controllers: [LibraryController, CalibrationController] })(AppModule);
 
   const app = await NestFactory.create(AppModule, { cors: { origin }, logger, abortOnError: false });
   const upload = multer({ limits: { fileSize: MAX_MIDI_BYTES, files: 1, fields: 5, fieldSize: 1024 } })
@@ -146,6 +207,7 @@ async function start({
 
   async function close() {
     clearInterval(interval);
+    calibration.cancel();
     await new Promise(resolve => io.close(resolve));
     await app.close();
   }

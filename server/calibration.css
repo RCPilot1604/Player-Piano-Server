@@ -1,0 +1,22 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  --panel: color-mix(in srgb, CanvasText 5%, Canvas);
+  --border: color-mix(in srgb, CanvasText 22%, Canvas);
+}
+body { margin: 0; background: Canvas; color: CanvasText; }
+main { width: min(42rem, calc(100% - 2rem)); margin: 3rem auto; }
+h1 { font-family: Georgia, serif; font-size: clamp(2rem, 6vw, 3rem); margin: 0 0 1.5rem; }
+h2 { margin: 0; font-size: 1.14rem; }
+section { background: var(--panel); border: 1px solid var(--border); border-radius: .7rem; padding: 1.2rem; margin-bottom: 1rem; }
+p { line-height: 1.5; }
+.fields, .actions { display: flex; gap: .65rem; flex-wrap: wrap; align-items: end; margin-top: .9rem; }
+label { display: grid; gap: .3rem; }
+input, select, button { font: inherit; padding: .45rem .6rem; border: 1px solid var(--border); border-radius: .35rem; }
+input[type=number] { width: 7.2rem; }
+select { max-width: min(21rem, 75vw); }
+button:enabled { cursor: pointer; }
+.check { display: flex; flex-direction: row; align-items: center; margin-top: .9rem; }
+.actions a { align-self: center; }
+progress { width: 100%; margin-top: 1.2rem; }
+#note-status { margin-bottom: 0; }

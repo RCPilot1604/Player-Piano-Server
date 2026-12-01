@@ -16,6 +16,12 @@
         <mat-icon>category</mat-icon>
         <span>Add New Category</span>
       </button>
+      @if (calibrationUrl(); as url) {
+        <a mat-menu-item [href]="url">
+          <mat-icon>tune</mat-icon>
+          <span>Calibration</span>
+        </a>
+      }
     </mat-menu>
   </mat-toolbar-row>
   <app-song-list></app-song-list>

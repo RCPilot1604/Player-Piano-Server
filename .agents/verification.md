@@ -36,6 +36,18 @@ The device joins the default Socket.IO namespace. The server invites registratio
 
 The device sends `deviceStatus {v, id, state, positionUs, reason?}`, with state `armed`, `playing`, `ended`, or `fault`. The ESP32 ignores stale sessions and duplicate sequence numbers. A sequence gap, late deadline, overfull queue, disconnect, or heartbeat timeout cancels the session and releases active outputs. Pause and seek start from a new session when playback resumes. Natural completion executes final-tick releases before clearing outputs.
 
+## Acoustic and bounceback calibration
+
+1. With the matching WebSocket firmware and actuator power enabled, open Options → Calibration. Open the panel on localhost or an HTTPS origin for microphone permission. Pause playback, return the LCD to playback mode, and choose a microphone fixed at the listening position. Keep input gain and piano setup fixed for the full run.
+2. Save a note's velocity range and restart the backend. Reopen the panel and verify the stored limits. Play test strikes across the range. Enable a sweep for the available actuators, first with phase tests disabled if time is limited.
+3. Download the measurements. Verify the commanded and observed durations for STARTUP, VELOCITY and HOLD, the repeat consistency, and the common weighted dBFS range. The optional phase tests estimate one-input sensitivities around one reference strike per key. They do not establish a global model of phase interactions. The browser uses a 100 ms K-weighted strike metric for relative loudness and does not measure absolute SPL.
+4. At several song volumes, measure isolated normal strikes on bass, middle and treble keys. Repeat after a physical or microphone change. Dense chords, a different hold length and the shorter bounceback envelope can change perceived output because the playback fit was measured on isolated 350 ms normal strikes.
+5. Run Bounceback limit for a selected enabled key, then test all enabled keys if needed. Confirm the solo reference and compare each paired result near the threshold against independent key or hammer motion and audio. The tool starts at 250 ms, saves its fastest repeatable passing pair and nearest repeatable failure, and can finish at the firmware test floor. Its results describe isolated pairs at the selected velocity, not a sustained repetition rate. They are diagnostic and do not alter the playback scheduler.
+
+The acoustic extension uses the optional device registration field acousticCalibration: 1. Capable devices accept acousticProfile on pianoPrepare. The value encodes the PWM range and ordered per-note bounds and lookup tables as hex. While idle, the server can request pianoCalibrationInfo, pianoCalibrationProbe or pianoCalibrationBounce. Each uses its own request ID and receives deviceCalibration with capability data, timed phase data or an error. pianoCalibrationCancel releases an active probe with the same ID.
+
+On branch-auto-calibration, npm --prefix server test passed 17 tests, including the mock bounceback limit, persisted manual limits and WebSocket probe exchange. The Angular production build completed with a bundle-budget warning. All 10 Angular tests passed in Chrome Headless. All three PlatformIO environments built. The microphone and physical mechanism still require bench measurements.
+
 ## Bench procedure
 
 1. Claim the ESP32 through the firmware coordinator. Keep actuator power disconnected for the USB bench. Run `node server/test/bench-fixtures.js <output-directory>` and upload the three fixtures using a disposable library.

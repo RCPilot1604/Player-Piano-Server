@@ -1,5 +1,6 @@
-import { Component, ViewChild } from '@angular/core';
+import { afterNextRender, Component, signal, ViewChild } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
+import { serverUrl } from './server-url';
 import { SongListComponent } from './song-list/song-list.component';
 import { MatToolbarRow } from '@angular/material/toolbar';
 import { MatIconModule } from '@angular/material/icon';
@@ -17,9 +18,12 @@ import { AddCategoryDialogComponent } from './add-category-dialog/add-category-d
 })
 export class AppComponent {
   title = 'ui';
+  readonly calibrationUrl = signal<string | null>(null);
   @ViewChild(SongListComponent) private songList?: SongListComponent;
 
-  constructor(private dialog: MatDialog) {}
+  constructor(private dialog: MatDialog) {
+    afterNextRender(() => this.calibrationUrl.set(serverUrl('http') + '/calibration'));
+  }
 
   openAddSongDialog(): void {
     const dialogRef = this.dialog.open(AddSongDialogComponent);
