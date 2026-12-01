@@ -1,28 +1,18 @@
 import { Component, Input, Output, EventEmitter } from '@angular/core';
 import { SongEntry } from '../song-entry';
-import { NgIf } from '@angular/common';
-import { MatListModule } from '@angular/material/list';
-import { MatDivider } from '@angular/material/divider';
 
 @Component({
   selector: 'app-song',
   template: `
-    <mat-list-item (click)="onSongClick()">
-      <p matLine *ngIf="song.composer"> [{{ song.category }}] {{ song.title }} ({{ song.composer }})</p>
-      <p matLine *ngIf="!song.composer"> [{{ song.category }}] {{ song.title }}</p>
-      <mat-divider></mat-divider>
-    </mat-list-item>
-    <mat-divider></mat-divider>
+    <button type="button" [attr.aria-pressed]="selected" (click)="songClicked.emit(song)">
+      <span class="song-title">{{ song.title }}</span>
+      <span class="song-meta">{{ song.composer }} · {{ song.category }}</span>
+    </button>
   `,
-  styleUrls: ['./song.component.css'],
-  imports: [MatListModule, NgIf, MatDivider],
+  styleUrl: './song.component.css',
 })
 export class SongComponent {
-  @Input() song!: SongEntry;
+  @Input({ required: true }) song!: SongEntry;
+  @Input() selected = false;
   @Output() songClicked = new EventEmitter<SongEntry>();
-
-  onSongClick() {
-    console.log('Song clicked:', this.song.title);
-    this.songClicked.emit(this.song);
-  }
 }

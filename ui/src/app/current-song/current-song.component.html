@@ -1,20 +1,29 @@
-<div *ngIf="playback?.song as song; else noSong">
-  <h2>{{ song.title }}</h2>
-  <p>Composer: {{ song.composer }}</p>
-  <p><a [href]="songs.midiUrl(song.id)">MIDI file</a></p>
-  <button (click)="togglePlayPause()" [disabled]="!playback?.deviceConnected">
+<div class="track-heading">
+  <div>
+    <h2>{{ playback?.song?.title ?? 'Choose a song' }}</h2>
+    <p *ngIf="playback?.song as song; else chooseSong">{{ song.composer }}</p>
+    <ng-template #chooseSong><p>Select a track from the <a href="#library-heading">song library</a>.</p></ng-template>
+  </div>
+  <div class="track-actions" *ngIf="playback">
+    <p class="device-status" role="status" [class.connected]="playback.deviceConnected">
+      {{ playback.deviceConnected ? 'Piano connected' : 'Piano disconnected' }}
+    </p>
+    <a class="library-jump" *ngIf="playback.song" href="#library-heading">Song library</a>
+  </div>
+</div>
+<div class="transport" *ngIf="playback?.song as song">
+  <button class="primary transport-play" type="button" (click)="togglePlayPause()" [disabled]="!playback?.deviceConnected">
     {{ playback?.state === 'paused' ? 'Play' : 'Pause' }}
   </button>
-  <label>
+  <label class="position">
     Position
     <input #position type="range" min="0" max="100" step="any" [value]="playback?.visualization ? 0 : playback?.position ?? 0"
       (change)="seekTo(position.value)">
   </label>
-  <label>
+  <label class="volume">
     Volume
     <input #volume type="range" min="0" max="100" [value]="playback?.volume ?? 50"
       (change)="setVolume(volume.value)">
   </label>
+  <a class="midi-link" [href]="songs.midiUrl(song.id)">MIDI file</a>
 </div>
-<ng-template #noSong><p>No song selected.</p></ng-template>
-<p role="status" *ngIf="playback && !playback.deviceConnected">Piano disconnected.</p>
