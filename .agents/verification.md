@@ -29,20 +29,15 @@ On 1 December 2026 (Singapore time), on `main` with Node.js 24.13.0, `npm --pref
 
 `npm --prefix ui run build` passed with the existing initial-bundle budget warning. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` passed all 10 tests. `npm --prefix server test` passed all 14 tests. A production Chrome smoke test with a disposable backend and simulated piano covered song selection, playback, pause, seek, volume, upload, and device disconnect.
 
-## GitHub Actions and Synology release
+## Pull request smoke checks
 
-On 1 December 2026 (Singapore time), on `branch-github-cicd`, the following passed locally.
+On 1 December 2026 (Singapore time), on `codex/rebuild-pr-smoke`, the previous GitHub run was traced to npm 10.9.9 rejecting the Angular lockfile before the build or tests. The clean Ubuntu 24.04 lockfile refresh used Node 22.23.5 and npm 11.21.3 with `install --package-lock-only --ignore-scripts`. It added the two missing optional Emnapi packages and refreshed peer metadata. Existing locked package versions and integrity hashes were preserved.
 
-| Command or check | Result |
-| --- | --- |
-| `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` | 10 tests passed |
-| `npm --prefix server test` | 14 tests passed |
-| `npm --prefix ui run build -- --configuration production --source-map=false` | Build passed with the existing 500 kB initial-bundle budget warning at 573.84 kB |
-| `python -B -m unittest discover -s deploy/synology -p 'test_*.py'` | 5 tests passed, including activation order, rollback, and interrupted activation recovery |
-| `actionlint .github/workflows/synology.yml` and `bash -n` | Workflow and shell steps passed |
-| `python -B deploy/validate-site.py ui/dist/ui/browser` and Gitleaks | Browser allowlist and the local Git history, deployment files, backend tree, and browser build passed |
+On that Ubuntu checkout, both `npm audit --include=dev --audit-level=high` commands reported zero findings. Both `npm ci` commands preserved the manifests and lockfiles, all 14 backend tests passed, and the production Angular build and browser secret scan passed. The build retained the existing warning at 573.84 kB against the 500 kB initial-bundle budget.
 
-The local application checks used Node.js 24.13.0. The workflow uses Node.js 22.23.5 and an ARM64 GitHub runner for the container build and smoke test. Verify the image build, HTTPS WebDAV transfer, and real activation receipt on the first GitHub run after the [NAS setup](../deploy/synology/README.md).
+Actionlint and Bash syntax checks passed. Disposable Linux fixtures confirmed that an unavailable audit registry, a broken test, scanner input and download errors, and a synthetic secret in Git history or a directory each failed their check. The scanner diagnostics contained no fixture value.
+
+`.github/workflows/pr-smoke.yml` runs the Git history scan before dependency installation, then runs the Angular and backend jobs separately. It uses read-only permissions and publishes no artifacts. Require **PR Secret scan**, **PR Angular smoke**, and **PR Backend smoke** on `main` after they have passed on GitHub.
 
 ## Device protocol v1
 
