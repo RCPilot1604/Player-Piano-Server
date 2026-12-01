@@ -96,3 +96,5 @@ jobs:
           fi
       - name: Run backend tests with disposable data
         run: npm --prefix server test
+      - name: Test NAS release verification and rollback
+        run: python3 -B -m unittest discover -s deploy/synology -p 'test_*.py'
