@@ -1,0 +1,231 @@
+name: Publish Player Piano for Synology
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  check:
+    name: Release smoke tests and Angular build
+    if: github.repository_id == '895433658' && github.ref == 'refs/heads/main' && github.ref_protected && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+    outputs:
+      site-artifact: ${{ steps.site.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history
+        run: bash .github/scripts/scan-secrets.sh git .
+      - name: Test NAS activation and rollback
+        run: python3 -B -m unittest discover -s deploy/synology -p 'test_*.py'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - name: Audit dependencies and test the backend
+        shell: bash
+        run: |
+          npm --prefix server audit --include=dev --audit-level=high
+          npm --prefix server ci --include=dev --no-audit --no-fund
+          git diff --quiet HEAD -- server/package.json server/package-lock.json
+          npm --prefix server test
+      - name: Audit dependencies and test Angular
+        shell: bash
+        run: |
+          ui_npm="$RUNNER_TEMP/piano-ui-npm"
+          bash .github/scripts/install-ui-npm.sh "$ui_npm"
+          node "$ui_npm/bin/npm-cli.js" --prefix ui audit --include=dev --audit-level=high
+          node "$ui_npm/bin/npm-cli.js" --prefix ui ci --include=dev --no-audit --no-fund
+          git diff --quiet HEAD -- ui/package.json ui/package-lock.json
+          CHROME_BIN="$(command -v google-chrome)"
+          export CHROME_BIN
+          node "$ui_npm/bin/npm-cli.js" --prefix ui test -- --no-watch --no-progress --browsers=ChromeHeadless
+      - name: Build and scan Angular
+        shell: bash
+        run: |
+          node "$RUNNER_TEMP/piano-ui-npm/bin/npm-cli.js" --prefix ui run build -- --configuration production --source-map=false
+          dist=ui/dist/ui/browser
+          test -s "$dist/index.html"
+          grep -Fq 'name="piano-http-url" content="same-origin"' "$dist/index.html"
+          grep -Fq 'name="piano-socket-url" content="same-origin"' "$dist/index.html"
+          python3 deploy/validate-site.py "$dist"
+          bash .github/scripts/scan-secrets.sh dir "$dist"
+          tar -czf "$RUNNER_TEMP/site.tgz" -C "$dist" .
+          test "$(stat -c '%s' "$RUNNER_TEMP/site.tgz")" -le "$((25 * 1024 * 1024))"
+      - name: Store the scanned Angular build
+        id: site
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: piano-site-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site.tgz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  image:
+    name: ARM64 backend build and smoke test
+    needs: check
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      backend-artifact: ${{ steps.backend.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test the ARM64 image
+        shell: bash
+        run: |
+          image="player-piano-backend:$GITHUB_SHA"
+          docker buildx build --platform linux/arm64 --provenance=false --load --tag "$image" server
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/arm64
+          container="$(docker run --detach --network none \
+            --env PIANO_DB=/tmp/piano-test/db.json --env PIANO_MIDI_DIR=/tmp/piano-test/midi "$image")"
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          for attempt in {1..30}; do
+            if docker exec "$container" node -e '
+              (async () => {
+                const api = await fetch("http://127.0.0.1:3000/api/crud", {signal: AbortSignal.timeout(1500)});
+                if (!api.ok || !Array.isArray(await api.json())) process.exit(1);
+                const socket = await fetch("http://127.0.0.1:1234/socket.io/?EIO=4&transport=polling", {signal: AbortSignal.timeout(1500)});
+                if (!socket.ok || !(await socket.text()).startsWith("0{")) process.exit(1);
+              })().catch(() => process.exit(1));
+            '; then break; fi
+            if [[ "$attempt" = 30 ]]; then
+              echo "::error::The ARM64 backend failed its HTTP or Socket.IO smoke test."
+              exit 1
+            fi
+            sleep 2
+          done
+          mkdir -p "$RUNNER_TEMP/backend-runtime"
+          docker cp "$container:/app/." "$RUNNER_TEMP/backend-runtime"
+          bash .github/scripts/scan-secrets.sh dir "$RUNNER_TEMP/backend-runtime"
+          docker image save "$image" | gzip -1 > "$RUNNER_TEMP/backend.tgz"
+          test "$(stat -c '%s' "$RUNNER_TEMP/backend.tgz")" -le "$((300 * 1024 * 1024))"
+      - name: Store the scanned backend image
+        id: backend
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: piano-backend-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/backend.tgz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    name: Publish immutable Synology release
+    needs: [check, image]
+    if: github.repository_id == '895433658' && github.ref == 'refs/heads/main' && github.ref_protected && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: player-piano-synology-publication
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    env:
+      GH_PROMPT_DISABLED: '1'
+      GH_NO_UPDATE_NOTIFIER: '1'
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.check.outputs.site-artifact }},${{ needs.image.outputs.backend-artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/piano-release
+      - name: Install the verified GitHub CLI
+        shell: bash
+        run: |
+          asset=gh_2.106.0_linux_amd64
+          archive="$RUNNER_TEMP/$asset.tar.gz"
+          curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 120 --output "$archive" "https://github.com/cli/cli/releases/download/v2.106.0/$asset.tar.gz"
+          printf '%s  %s\n' a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033 "$archive" \
+            | sha256sum --check --status
+          tar -xzf "$archive" -C "$RUNNER_TEMP" "$asset/bin/gh"
+          printf '%s\n' "$RUNNER_TEMP/$asset/bin" >> "$GITHUB_PATH"
+      - name: Package the scanned builds
+        shell: bash
+        run: |
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]{0,15}$ ]]
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ ]]
+          cd "$RUNNER_TEMP/piano-release"
+          test -s site.tgz
+          test -s backend.tgz
+          printf '%s-%s-%s\n%s\n' "$GITHUB_SHA" "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ATTEMPT" "$(date +%s)" > release.txt
+          tar -cf release.tar release.txt site.tgz backend.tgz
+          test "$(stat -c '%s' release.tar)" -le "$((350 * 1024 * 1024))"
+      - name: Attest the release archive
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/piano-release/release.tar
+      - name: Verify the keyless attestation before upload
+        shell: bash
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cd "$RUNNER_TEMP/piano-release"
+          test -s "$BUNDLE_PATH"
+          cp -- "$BUNDLE_PATH" release.sigstore.jsonl
+          repository_ids="$(gh attestation verify release.tar --bundle release.sigstore.jsonl \
+            --repo "$GITHUB_REPOSITORY" \
+            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/synology.yml@refs/heads/main" \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
+            --format json --jq '[.[].verificationResult.signature.certificate.sourceRepositoryIdentifier | tostring] | unique | join(",")')"
+          test "$repository_ids" = "$GITHUB_REPOSITORY_ID"
+      - name: Attach both assets to a draft and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          require_current_main() {
+            local head_sha
+            head_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+            if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+              echo "::error::Main moved during this run. Let the newer workflow publish."
+              exit 1
+            fi
+          }
+
+          cd "$RUNNER_TEMP/piano-release"
+          tag="synology-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT-$GITHUB_SHA"
+          require_current_main
+          # Create an exact, lightweight tag. An existing tag fails closed instead of being reused.
+          tag_sha="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --jq .object.sha)"
+          test "$tag_sha" = "$GITHUB_SHA"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false \
+            --title "Player Piano Synology $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" \
+            --notes "Verified Player Piano build for $GITHUB_SHA." \
+            release.tar release.sigstore.jsonl
+
+          draft_assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+            --jq 'if .isDraft and (.assets | length == 2) then
+              [.assets[] | select(.state == "uploaded") | .name] | sort | join(",") else "" end')"
+          test "$draft_assets" = 'release.sigstore.jsonl,release.tar'
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)"
+          test "$tag_sha" = "$GITHUB_SHA"
+          require_current_main
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --verify-tag --latest=false
+
+          immutable="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+            --jq '.immutable == true and .draft == false and .published_at != null')"
+          if [[ "$immutable" != true ]]; then
+            echo "::error::GitHub did not mark the release immutable. The NAS will refuse it."
+            exit 1
+          fi
+          echo "Published immutable Synology release $tag."
