@@ -12,6 +12,22 @@ ng serve
 
 Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
 
+## Test free play locally
+
+From the repository root, install the server and UI dependencies with `npm --prefix server ci` and `npm --prefix ui ci`. Stop any existing local backend to free ports 3000 and 1234. Start the simulated piano and backend:
+
+```bash
+npm --prefix server run dev:free-play
+```
+
+In a second terminal, start Angular:
+
+```bash
+npm --prefix ui start -- --host 127.0.0.1
+```
+
+Open [the local app](http://127.0.0.1:4200/). With the player idle and the volume above zero, press and hold a white or black key below the falling-note area. The key highlights and the simulator prints note-on and note-off events. The simulator uses temporary library data and produces no sound. Stop both commands with Ctrl+C when finished.
+
 ## Code scaffolding
 
 Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
