@@ -23,7 +23,7 @@ function until(socket, name, accept = () => true) {
   });
 }
 
-test('two browsers and a device exchange playback state over real WebSockets', async t => {
+test('two browsers and a device exchange song playback and free play over real WebSockets', async t => {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'piano-fixture-'));
   const database = path.join(directory, 'new-library', 'db.json');
   const app = await start({ host: '127.0.0.1', httpPort: 0, socketPort: 0, database, midiDirectory: directory, logger: false });
@@ -67,9 +67,34 @@ test('two browsers and a device exchange playback state over real WebSockets', a
   const piano = connect();
   const ready = until(browser2, 'playbackState', state => state.deviceConnected);
   const welcome = until(piano, 'deviceWelcome');
-  piano.emit('deviceHello', { v: 1 });
-  await Promise.all([ready, welcome]);
-  const selected = until(browser2, 'playbackState', state => state.song?.id === song.id);
+  piano.emit('deviceHello', { v: 1, freePlay: true });
+  const [idle] = await Promise.all([ready, welcome]);
+  assert.equal(idle.freePlayAvailable, true);
+  assert.equal(idle.song, null);
+  assert.deepEqual(await browser1.emitWithAck('volume', 37), { ok: true });
+  const down = until(piano, 'pianoFreePlayKey');
+  assert.deepEqual(await browser1.emitWithAck('freePlayKey', { note: 60, pressed: true }), { ok: true });
+  assert.deepEqual(await down, { v: 1, id: 0, note: 60, pressed: true, volume: 37 });
+  await until(piano, 'pianoFreePlayHeartbeat');
+  const up = until(piano, 'pianoFreePlayKey');
+  browser1.emit('freePlayKey', { note: 60, pressed: false });
+  assert.deepEqual(await up, { v: 1, id: 0, note: 60, pressed: false });
+
+  await browser1.emitWithAck('volume', 81);
+  const held = until(piano, 'pianoFreePlayKey');
+  await browser2.emitWithAck('freePlayKey', { note: 64, pressed: true });
+  assert.deepEqual(await held, { v: 1, id: 0, note: 64, pressed: true, volume: 81 });
+  const disconnectedKey = until(piano, 'pianoFreePlayKey');
+  browser2.disconnect();
+  assert.deepEqual(await disconnectedKey, { v: 1, id: 0, note: 64, pressed: false });
+  const observer = connect();
+  await until(observer, 'playbackState');
+  await browser1.emitWithAck('freePlayKey', { note: 67, pressed: true });
+  const mute = until(piano, 'pianoFreePlayStop');
+  await browser1.emitWithAck('volume', 0);
+  assert.deepEqual(await mute, { v: 1, id: 0 });
+  await browser1.emitWithAck('volume', 81);
+  const selected = until(observer, 'playbackState', state => state.song?.id === song.id);
   browser1.emit('loadMidi', song.midiPath);
   const snapshot = await selected;
   const tilesUrl = api + 'visualization/tiles/' + snapshot.visualization.revision;
@@ -79,19 +104,26 @@ test('two browsers and a device exchange playback state over real WebSockets', a
   const prepare = until(piano, 'pianoPrepare');
   const arm = until(piano, 'pianoArm');
   const batch = until(piano, 'pianoBatch');
+  await browser1.emitWithAck('freePlayKey', { note: 60, pressed: true });
+  const takeover = until(piano, 'pianoFreePlayStop');
   browser1.emit('play');
+  assert.deepEqual(await takeover, { v: 1, id: 0 });
   const command = await prepare;
   await arm;
   assert.deepEqual((await batch).events, [[0, 60, 80], [500_000, 60, 0]]);
-  const playing = until(browser2, 'playbackState', state => state.state === 'playing');
+  const playing = until(observer, 'playbackState', state => state.state === 'playing');
   piano.emit('deviceStatus', { v: 1, id: command.id, state: 'playing', positionUs: 0 });
-  await playing;
-  browser2.disconnect();
+  assert.equal((await playing).freePlayAvailable, false);
+  const countKeys = t.mock.fn();
+  piano.on('pianoFreePlayKey', countKeys);
+  await browser1.emitWithAck('freePlayKey', { note: 72, pressed: true });
+  observer.disconnect();
   const rejoined = connect();
   assert.equal((await until(rejoined, 'playbackState')).state, 'playing');
   const paused = until(rejoined, 'playbackState', state => state.state === 'paused' && !state.deviceConnected);
   piano.disconnect();
   await paused;
+  assert.equal(countKeys.mock.callCount(), 0);
   assert.equal((await fetch(api + 'crud/' + song.id, { method: 'DELETE' })).status, 200);
   assert.equal((await fetch(tilesUrl)).status, 404);
 });

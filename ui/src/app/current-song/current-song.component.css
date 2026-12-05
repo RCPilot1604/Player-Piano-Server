@@ -101,3 +101,6 @@ p { margin: 0.3rem 0 0; color: var(--muted); }
 @media (min-width: 64rem) {
   .library-jump { display: none; }
 }
+
+.transport.volume-only { grid-template-columns: minmax(0, 16rem); }
+.transport.volume-only .volume { grid-area: 1 / 1; }

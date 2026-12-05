@@ -66,4 +66,28 @@ describe('SongListComponent', () => {
     pause?.click();
     expect(emit).toHaveBeenCalledWith('pause', '');
   });
+
+  it('sends free play press and cancel with no selected song and disables keys during playback', () => {
+    const idle: PlaybackState = {
+      song: null, state: 'paused', volume: 37, position: 0, deviceConnected: true,
+      freePlayAvailable: true, error: null,
+    };
+    state.next(idle);
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector<HTMLInputElement>('.volume input')?.value).toBe('37');
+    const keyboard = element.querySelector<HTMLCanvasElement>('.keyboard')!;
+    const bounds = keyboard.getBoundingClientRect();
+    spyOn(keyboard, 'setPointerCapture');
+    const pointer = { pointerId: 1, clientX: bounds.left + bounds.width / 104, clientY: bounds.bottom - 1 };
+    keyboard.dispatchEvent(new PointerEvent('pointerdown', pointer));
+    expect(emit).toHaveBeenCalledWith('freePlayKey', { note: 21, pressed: true });
+    keyboard.dispatchEvent(new PointerEvent('pointercancel', pointer));
+    expect(emit.calls.mostRecent().args).toEqual(['freePlayKey', { note: 21, pressed: false }]);
+    state.next({ ...idle, state: 'buffering', freePlayAvailable: false });
+    fixture.detectChanges();
+    emit.calls.reset();
+    keyboard.dispatchEvent(new PointerEvent('pointerdown', pointer));
+    expect(emit).not.toHaveBeenCalled();
+  });
 });

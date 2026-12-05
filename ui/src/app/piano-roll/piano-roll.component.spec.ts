@@ -5,6 +5,48 @@ import { PianoRollComponent } from './piano-roll.component';
 import { VisualizationState } from './timeline';
 
 describe('PianoRollComponent', () => {
+  it('paints a held key in the tile color and animates its highlight until release', async () => {
+    TestBed.configureTestingModule({
+      imports: [PianoRollComponent],
+      providers: [provideHttpClient()],
+    });
+    const motionAllowed = window.matchMedia('not all');
+    spyOn(window, 'matchMedia').and.returnValue(motionAllowed);
+    const fixture = TestBed.createComponent(PianoRollComponent);
+    const host: HTMLElement = fixture.nativeElement;
+    host.style.setProperty('--lead-tile', '#2468ac');
+    fixture.componentRef.setInput('freePlayAvailable', true);
+    fixture.detectChanges();
+
+    const canvas = host.querySelector<HTMLCanvasElement>('.keyboard')!;
+    const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    await nextFrame();
+    host.querySelector<HTMLElement>('.viewport')!.scrollLeft = 0;
+    const bounds = canvas.getBoundingClientRect();
+    const pointer = { pointerId: 1, clientX: bounds.left + bounds.width / 104, clientY: bounds.bottom - 1 };
+    spyOn(canvas, 'setPointerCapture');
+    const ctx = canvas.getContext('2d')!;
+    const gradients = spyOn(ctx, 'createLinearGradient').and.callThrough();
+    const keyColor = () => Array.from(ctx.getImageData(
+      Math.floor(canvas.width / 104), Math.floor(canvas.height * 0.8), 1, 1,
+    ).data);
+
+    canvas.dispatchEvent(new PointerEvent('pointerdown', pointer));
+    await nextFrame();
+    expect(keyColor()).toEqual([36, 104, 172, 255]);
+    expect(gradients.calls.count()).toBeGreaterThanOrEqual(3);
+    const initialHighlight = gradients.calls.mostRecent().args;
+    await nextFrame();
+    expect(gradients.calls.mostRecent().args).not.toEqual(initialHighlight);
+
+    canvas.dispatchEvent(new PointerEvent('pointerup', pointer));
+    gradients.calls.reset();
+    await nextFrame();
+    expect(keyColor()).not.toEqual([36, 104, 172, 255]);
+    expect(gradients.calls.count()).toBe(2);
+    fixture.destroy();
+  });
+
   it('cancels a previous score request and clears the score on disconnect', () => {
     TestBed.configureTestingModule({
       imports: [PianoRollComponent],

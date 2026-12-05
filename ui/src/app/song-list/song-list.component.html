@@ -2,7 +2,9 @@
   <section id="piano-player" class="player panel" aria-label="Player">
     <app-current-song [playback]="playback"></app-current-song>
     <p class="playback-status error" role="status">{{ error }}</p>
-    <piano-roll [apiBase]="httpBase" [state]="playback?.visualization ?? null"></piano-roll>
+    <piano-roll [apiBase]="httpBase" [state]="playback?.visualization ?? null"
+      [freePlayAvailable]="playback?.freePlayAvailable === true"
+      (freePlayKey)="websocket.emit('freePlayKey', $event)"></piano-roll>
   </section>
 
   <section class="library panel" aria-labelledby="library-heading">

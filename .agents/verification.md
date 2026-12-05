@@ -52,6 +52,14 @@ The device joins the default Socket.IO namespace. The server invites registratio
 
 The device sends `deviceStatus {v, id, state, positionUs, reason?}`, with state `armed`, `playing`, `ended`, or `fault`. The ESP32 ignores stale sessions and duplicate sequence numbers. A sequence gap, late deadline, overfull queue, disconnect, or heartbeat timeout cancels the session and releases active outputs. Pause and seek start from a new session when playback resumes. Natural completion executes final-tick releases before clearing outputs.
 
+A free-play-capable firmware adds `freePlay: true` to `deviceHello`. The server signals availability in `playbackState.freePlayAvailable`. Free-play device events carry `v: 1` and `id: 0`. The `pianoFreePlayKey` event carries `note` and `pressed`, and presses include the current integer `volume`. The server sends `pianoFreePlayHeartbeat` while keys are held and `pianoFreePlayStop` to release all free-play keys before song preparation or when muted.
+
+For a hardware check, leave the player idle with no song selected. Press and hold an enabled key, then release it. Repeat at two volume levels and at zero, and try a two-key chord. Confirm release on touch cancellation, browser disconnect and starting a song while holding a key. Test that the ESP32 clears the outputs after losing its server connection.
+
+On `branch-free-play`, `npm --prefix server test` passed 14 tests. The Socket.IO integration test used two browsers and a simulated device to verify the volume on presses, key release, mute, disconnect and the transition to playback. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` passed 11 tests, including pointer press and cancellation with no song selected. `npm --prefix ui run build` passed with the existing bundle-budget warning. Physical actuation still requires a bench check.
+
+After adding the key shimmer, the ChromeHeadless suite passed all 12 tests. The rendering test samples the held key's canvas color, checks that the highlight moves between frames, and verifies that release clears it. The production UI build passed with the existing bundle-budget warning.
+
 ## Bench procedure
 
 1. Claim the ESP32 through the firmware coordinator. Keep actuator power disconnected for the USB bench. Run `node server/test/bench-fixtures.js <output-directory>` and upload the three fixtures using a disposable library.
