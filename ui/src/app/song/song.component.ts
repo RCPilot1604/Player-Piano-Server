@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter } from '@angular/core';
+import { Component, Input, Output, EventEmitter, ChangeDetectionStrategy } from '@angular/core';
 import { SongEntry } from '../song-entry';
 
 @Component({
@@ -9,6 +9,7 @@ import { SongEntry } from '../song-entry';
       <span class="song-meta">{{ song.composer }} · {{ song.category }}</span>
     </button>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './song.component.css',
 })
 export class SongComponent {

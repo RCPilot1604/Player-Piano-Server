@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, DestroyRef, ViewChild, inject } from '@angular/core';
+import { AfterViewInit, Component, DestroyRef, ViewChild, inject, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SongEntry } from '../song-entry';
 import { SongComponent } from '../song/song.component';
@@ -18,6 +18,7 @@ import { serverUrl } from '../server-url';
   selector: 'app-song-list',
   imports: [CurrentSongComponent, SongComponent, PianoRollComponent, NgForOf, NgIf, FormsModule],
   templateUrl: './song-list.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './song-list.component.css'
 })
 export class SongListComponent implements AfterViewInit {
