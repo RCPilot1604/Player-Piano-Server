@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { Component, ElementRef, EventEmitter, Input, NgZone, OnChanges,
+import { Component, ElementRef, EventEmitter, HostListener, Input, NgZone, OnChanges,
   OnDestroy, AfterViewInit, Output, ViewChild, inject } from '@angular/core';
 import { Subject, Subscription } from 'rxjs';
 import { PlaybackClock, Tile, TileIndex, VisualizationState, colors, keys } from './timeline';
@@ -12,7 +12,8 @@ import { PlaybackClock, Tile, TileIndex, VisualizationState, colors, keys } from
 export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   @Input() apiBase = '';
   @Input() state: VisualizationState | null = null;
-  @Output() keyPressed = new EventEmitter<number>();
+  @Input() freePlayAvailable = false;
+  @Output() freePlayKey = new EventEmitter<{ note: number; pressed: boolean }>();
   readonly positionFrames = new Subject<number>();
   @ViewChild('roll', { static: true }) private roll!: ElementRef<HTMLCanvasElement>;
   @ViewChild('keyboard', { static: true }) private keyboard!: ElementRef<HTMLCanvasElement>;
@@ -32,6 +33,8 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   private trackColors = colors;
   private guideColor = '#9bc9f52b';
   private strikeColor = '#91c9ff';
+  private readonly pointerKeys = new Map<number, number>();
+  private readonly pressedKeys = new Set<number>();
   status = '';
 
   ngAfterViewInit() {
@@ -50,6 +53,7 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   }
 
   ngOnChanges() {
+    if (!this.freePlayAvailable) this.releaseAllKeys();
     this.clock.update(this.state, performance.now());
     const revision = this.state?.revision ?? null;
     if (revision !== this.subscribedRevision) {
@@ -80,17 +84,47 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     this.invalidate();
   }
 
-  selectKey(event: MouseEvent) {
-    const box = this.keyboard.nativeElement.getBoundingClientRect();
+  pressKey(event: PointerEvent) {
+    if (!this.freePlayAvailable || event.button !== 0 || this.pointerKeys.has(event.pointerId)) return;
+    const canvas = this.keyboard.nativeElement;
+    const box = canvas.getBoundingClientRect();
     const x = (event.clientX - box.left) / box.width;
     const eligible = (key: typeof keys[number]) => x >= key.left && x < key.left + key.width;
     const black = event.clientY - box.top < box.height * 0.62 && keys.find(key => key.black && eligible(key));
     const selected = black || keys.find(key => !key.black && eligible(key));
-    if (selected) this.keyPressed.emit(selected.note);
+    if (!selected) return;
+    event.preventDefault();
+    canvas.setPointerCapture(event.pointerId);
+    this.pointerKeys.set(event.pointerId, selected.note);
+    if (!this.pressedKeys.has(selected.note)) {
+      this.pressedKeys.add(selected.note);
+      this.freePlayKey.emit({ note: selected.note, pressed: true });
+      this.invalidate();
+    }
+  }
+
+  releaseKey(event: PointerEvent) {
+    const note = this.pointerKeys.get(event.pointerId);
+    if (note === undefined) return;
+    this.pointerKeys.delete(event.pointerId);
+    if (Array.from(this.pointerKeys.values()).includes(note)) return;
+    this.pressedKeys.delete(note);
+    this.freePlayKey.emit({ note, pressed: false });
+    this.invalidate();
+  }
+
+  @HostListener('window:blur')
+  @HostListener('window:pagehide')
+  releaseAllKeys() {
+    this.pointerKeys.clear();
+    for (const note of this.pressedKeys) this.freePlayKey.emit({ note, pressed: false });
+    this.pressedKeys.clear();
+    this.invalidate();
   }
 
   ngOnDestroy() {
     this.initialized = false;
+    this.releaseAllKeys();
     this.tilesRequest?.unsubscribe();
     this.resize?.disconnect();
     this.viewport.nativeElement.removeEventListener('scroll', this.invalidate);
@@ -181,7 +215,9 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
         const keyWidth = key.width * keyboard.width;
         const height = black ? keyboard.height * 0.62 : keyboard.height;
         const ctx = keyboard.ctx;
-        ctx.fillStyle = active ? this.trackColors[active.track % this.trackColors.length] : black ? blackFace : whiteFace;
+        if (this.pressedKeys.has(key.note)) ctx.fillStyle = this.strikeColor;
+        else if (active) ctx.fillStyle = this.trackColors[active.track % this.trackColors.length];
+        else ctx.fillStyle = black ? blackFace : whiteFace;
         ctx.fillRect(keyX, 0, keyWidth, height);
         ctx.strokeStyle = black ? '#654b39' : '#a68d6e';
         ctx.strokeRect(keyX + 0.5, 0, keyWidth - 1, height - 0.5);

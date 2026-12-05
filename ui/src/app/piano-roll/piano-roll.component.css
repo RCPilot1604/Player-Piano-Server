@@ -29,12 +29,12 @@
 
 h3 { margin: 0; font: 650 1.1rem/1.2 var(--heading-font); }
 
-.scroll-hint {
-  display: none;
+.scroll-hint, .free-play-hint {
   margin: 0.25rem 0 0;
   color: var(--ivory-ink);
   font-size: 0.8rem;
 }
+.scroll-hint { display: none; }
 
 .zoom {
   display: flex;
@@ -95,6 +95,11 @@ canvas { display: block; width: 100%; }
 .keyboard {
   height: clamp(5.25rem, 13svh, 7.5rem);
   background: #211611;
+}
+
+.keyboard.playable {
+  cursor: pointer;
+  touch-action: none;
 }
 
 @container (max-width: 54rem) {

@@ -37,7 +37,7 @@ async function start({
     socket.emit('playbackState', playback.snapshot());
     socket.on('getPlaybackState', () => socket.emit('playbackState', playback.snapshot()));
     socket.on('deviceHello', data => {
-      if (data?.v !== VERSION || !playback.attach(socket)) {
+      if (data?.v !== VERSION || !playback.attach(socket, data.freePlay === true)) {
         socket.emit('deviceRejected', { v: VERSION });
         socket.disconnect();
         return;
@@ -55,7 +55,10 @@ async function start({
         }));
       }
     });
-    socket.on('disconnect', () => playback.detach(socket));
+    socket.on('disconnect', () => {
+      playback.detach(socket);
+      playback.releaseBrowserKeys(socket);
+    });
 
     const controls = {
       loadMidi: value => playback.load(value),
@@ -63,6 +66,7 @@ async function start({
       pause: () => playback.pause(),
       seek: value => playback.seek(value),
       volume: value => playback.adjustVolume(value),
+      freePlayKey: value => playback.freePlayKey(socket, value ?? {}),
     };
     for (const [name, run] of Object.entries(controls)) {
       socket.on(name, async (value, reply) => {

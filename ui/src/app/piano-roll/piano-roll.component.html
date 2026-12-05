@@ -2,6 +2,9 @@
   <div class="roll-toolbar">
     <div>
       <h3 id="roll-heading">Piano roll</h3>
+      @if (freePlayAvailable) {
+        <p class="free-play-hint">Free play · Press and hold a key.</p>
+      }
       <p class="scroll-hint">Scroll for more keys.</p>
     </div>
     <label class="zoom">Tile zoom
@@ -13,7 +16,10 @@
     <div class="viewport" #viewport tabindex="0" role="region" aria-label="88-key keyboard and falling notes">
       <div class="instrument">
         <canvas #roll class="notes" aria-label="Scheduled falling notes"></canvas>
-        <canvas #keyboard class="keyboard" aria-label="Piano key highlights" (click)="selectKey($event)"></canvas>
+        <canvas #keyboard class="keyboard" [class.playable]="freePlayAvailable"
+          [attr.aria-label]="freePlayAvailable ? 'Free play piano keys' : 'Piano key highlights'"
+          (pointerdown)="pressKey($event)" (pointerup)="releaseKey($event)"
+          (pointercancel)="releaseKey($event)" (lostpointercapture)="releaseKey($event)"></canvas>
       </div>
     </div>
   </div>
