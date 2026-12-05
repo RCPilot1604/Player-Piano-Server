@@ -18,6 +18,8 @@ See the [verification document](verification.md) for setup, the wire contract, t
 
 On an idle device that advertises free play, the piano-roll keyboard sends `freePlayKey {note, pressed}` on pointer press and release. The server uses the global volume for each strike and tracks which browsers hold each key. It releases a key after its last holder lets go or disconnects, and clears all held keys on mute or when song playback starts.
 
+A held key uses the lead tile color and a moving highlight until release. With reduced motion enabled, the key shows only the color.
+
 ## Falling-note visualization
 
 The renderer uses the score schedule passed to the WebSocket batch sender. `GET /api/visualization/tiles/:revision` returns `{revision, tiles}` for the current score. Each tile carries `note`, `startMs`, `endMs`, `velocity` and `track`. The transport schedule omits track metadata, so these tiles use track 0. Replacing or unloading the score invalidates the previous revision.

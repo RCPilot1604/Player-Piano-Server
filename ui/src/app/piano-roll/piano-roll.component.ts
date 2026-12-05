@@ -34,7 +34,8 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   private guideColor = '#9bc9f52b';
   private strikeColor = '#91c9ff';
   private readonly pointerKeys = new Map<number, number>();
-  private readonly pressedKeys = new Set<number>();
+  private readonly pressedKeys = new Map<number, number>();
+  private motionPreference?: MediaQueryList;
   status = '';
 
   ngAfterViewInit() {
@@ -44,6 +45,8 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     this.guideColor = stage.getPropertyValue('--stage-line').trim() || this.guideColor;
     this.strikeColor = stage.getPropertyValue('--stage-strike').trim() || this.strikeColor;
     this.zone.runOutsideAngular(() => {
+      this.motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+      this.motionPreference.addEventListener('change', this.invalidate);
       this.resize = new ResizeObserver(() => this.invalidate());
       this.resize.observe(this.roll.nativeElement);
       this.resize.observe(this.keyboard.nativeElement);
@@ -97,7 +100,7 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     canvas.setPointerCapture(event.pointerId);
     this.pointerKeys.set(event.pointerId, selected.note);
     if (!this.pressedKeys.has(selected.note)) {
-      this.pressedKeys.add(selected.note);
+      this.pressedKeys.set(selected.note, performance.now());
       this.freePlayKey.emit({ note: selected.note, pressed: true });
       this.invalidate();
     }
@@ -117,7 +120,7 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   @HostListener('window:pagehide')
   releaseAllKeys() {
     this.pointerKeys.clear();
-    for (const note of this.pressedKeys) this.freePlayKey.emit({ note, pressed: false });
+    for (const note of this.pressedKeys.keys()) this.freePlayKey.emit({ note, pressed: false });
     this.pressedKeys.clear();
     this.invalidate();
   }
@@ -127,6 +130,7 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     this.releaseAllKeys();
     this.tilesRequest?.unsubscribe();
     this.resize?.disconnect();
+    this.motionPreference?.removeEventListener('change', this.invalidate);
     this.viewport.nativeElement.removeEventListener('scroll', this.invalidate);
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.positionFrames.complete();
@@ -141,7 +145,9 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
         const duration = this.state?.durationMs ?? 0;
         this.positionFrames.next(duration ? 100 * position / duration : 0);
         this.render(now, position);
-        if (this.clock.advancing(now)) this.invalidate();
+        if (this.clock.advancing(now) || (this.pressedKeys.size && !this.motionPreference?.matches)) {
+          this.invalidate();
+        }
       });
     });
   };
@@ -215,10 +221,14 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
         const keyWidth = key.width * keyboard.width;
         const height = black ? keyboard.height * 0.62 : keyboard.height;
         const ctx = keyboard.ctx;
-        if (this.pressedKeys.has(key.note)) ctx.fillStyle = this.strikeColor;
+        const pressedAt = this.pressedKeys.get(key.note);
+        if (pressedAt !== undefined) ctx.fillStyle = this.trackColors[0];
         else if (active) ctx.fillStyle = this.trackColors[active.track % this.trackColors.length];
         else ctx.fillStyle = black ? blackFace : whiteFace;
         ctx.fillRect(keyX, 0, keyWidth, height);
+        if (pressedAt !== undefined && !this.motionPreference?.matches) {
+          this.drawKeyShimmer(ctx, keyX, keyWidth, height, Math.max(0, now - pressedAt));
+        }
         ctx.strokeStyle = black ? '#654b39' : '#a68d6e';
         ctx.strokeRect(keyX + 0.5, 0, keyWidth - 1, height - 0.5);
         ctx.fillStyle = black ? '#0009' : '#7b563754';
@@ -235,6 +245,21 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     roll.ctx.globalAlpha = 1;
     roll.ctx.fillStyle = this.strikeColor;
     roll.ctx.fillRect(0, roll.height - 2, roll.width, 2);
+  }
+
+  private drawKeyShimmer(ctx: CanvasRenderingContext2D, x: number, width: number, height: number, elapsed: number) {
+    // Let the highlight travel beyond both ends of the key for a seamless repeat.
+    const progress = (elapsed % 850) / 850;
+    const center = height * (progress * 1.6 - 0.3);
+    const halfBand = height * 0.22;
+    const shimmer = ctx.createLinearGradient(x, center - halfBand, x + width * 0.6, center + halfBand);
+    shimmer.addColorStop(0, '#fff5dc00');
+    shimmer.addColorStop(0.4, '#fff5dc4d');
+    shimmer.addColorStop(0.5, '#fffdf0ba');
+    shimmer.addColorStop(0.63, '#fff5dc38');
+    shimmer.addColorStop(1, '#fff5dc00');
+    ctx.fillStyle = shimmer;
+    ctx.fillRect(x, 0, width, height);
   }
 
   private drawTile(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, tile: Tile) {
