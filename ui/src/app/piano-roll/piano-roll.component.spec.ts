@@ -1,4 +1,4 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { PianoRollComponent } from './piano-roll.component';
@@ -8,7 +8,7 @@ describe('PianoRollComponent', () => {
   it('cancels a previous score request and clears the score on disconnect', () => {
     TestBed.configureTestingModule({
       imports: [PianoRollComponent],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
     });
     const fixture = TestBed.createComponent(PianoRollComponent);
     const http = TestBed.inject(HttpTestingController);

@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { NgIf } from '@angular/common';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { MatDialogRef } from '@angular/material/dialog';
@@ -8,6 +8,7 @@ import { CategoryService } from '../../categories.service';
 @Component({
   selector: 'app-add-category-dialog',
   imports: [NgIf, ReactiveFormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="library-dialog">
       <h2 id="add-category-heading">Add category</h2>
