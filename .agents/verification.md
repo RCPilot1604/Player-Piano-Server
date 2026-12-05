@@ -60,6 +60,10 @@ On `branch-free-play`, `npm --prefix server test` passed 14 tests. The Socket.IO
 
 After adding the key shimmer, the ChromeHeadless suite passed all 12 tests. The rendering test samples the held key's canvas color, checks that the highlight moves between frames, and verifies that release clears it. The production UI build passed with the existing bundle-budget warning.
 
+## Local free play preview
+
+On `codex/local-free-play-test`, `npm --prefix server run dev:free-play` and `npm --prefix ui run start:free-play` were checked with Node.js 24.22.3. Headless Chrome opened the loopback preview on port 4201, loaded its disposable library, and showed the key lighting on press and clearing on release. The simulator logged Note On 60 at 50% and Note Off 60. All 14 backend and 12 ChromeHeadless tests passed.
+
 ## Bench procedure
 
 1. Claim the ESP32 through the firmware coordinator. Keep actuator power disconnected for the USB bench. Run `node server/test/bench-fixtures.js <output-directory>` and upload the three fixtures using a disposable library.

@@ -17,11 +17,11 @@ async function main() {
 
   try {
     const host = '127.0.0.1';
-    const ui = `http://${host}:4200`;
+    const ui = `http://${host}:4201`;
     app = await start({
       host,
-      httpPort: 3000,
-      socketPort: 1234,
+      httpPort: 3300,
+      socketPort: 1334,
       origin: ui,
       database: path.join(library, 'db.json'),
       midiDirectory: path.join(library, 'midi'),
