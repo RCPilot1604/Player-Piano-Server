@@ -1,4 +1,4 @@
-import { Component, ElementRef, Input, ViewChild, inject } from '@angular/core';
+import { Component, ElementRef, Input, ViewChild, inject, ChangeDetectionStrategy } from '@angular/core';
 import { NgIf } from '@angular/common';
 import { WebsocketService } from './websocket.service';
 import { PlaybackState } from './wsdata';
@@ -9,6 +9,7 @@ import { SongsService } from '../songs.service';
   standalone: true,
   imports: [NgIf],
   templateUrl: './current-song.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrls: ['./current-song.component.css']
 })
 export class CurrentSongComponent {

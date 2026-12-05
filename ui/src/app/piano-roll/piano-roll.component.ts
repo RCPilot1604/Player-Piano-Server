@@ -1,12 +1,15 @@
 import { HttpClient } from '@angular/common/http';
-import { Component, ElementRef, EventEmitter, HostListener, Input, NgZone, OnChanges,
-  OnDestroy, AfterViewInit, Output, ViewChild, inject } from '@angular/core';
+import {
+  AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, EventEmitter,
+  HostListener, Input, NgZone, OnChanges, OnDestroy, Output, ViewChild, inject
+} from '@angular/core';
 import { Subject, Subscription } from 'rxjs';
 import { PlaybackClock, Tile, TileIndex, VisualizationState, colors, keys } from './timeline';
 
 @Component({
   selector: 'piano-roll',
   templateUrl: './piano-roll.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './piano-roll.component.css',
 })
 export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {

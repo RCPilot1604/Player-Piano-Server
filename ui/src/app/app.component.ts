@@ -1,5 +1,5 @@
 import { DOCUMENT } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { SongListComponent } from './song-list/song-list.component';
 
@@ -10,6 +10,7 @@ const appearanceKey = 'player-piano.appearance';
   selector: 'app-root',
   imports: [RouterOutlet, SongListComponent],
   templateUrl: './app.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './app.component.css'
 })
 export class AppComponent {

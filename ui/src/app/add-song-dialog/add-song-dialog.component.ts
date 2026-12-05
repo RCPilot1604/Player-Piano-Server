@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Output } from '@angular/core';
+import { Component, EventEmitter, Output, ChangeDetectionStrategy } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { NgIf, NgForOf } from '@angular/common';
 import { MatDialogRef } from '@angular/material/dialog';
@@ -33,6 +33,7 @@ import { CategoryService } from '../categories.service';
       </form>
     </div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './add-song-dialog.component.css',
 })
 export class AddSongDialogComponent {

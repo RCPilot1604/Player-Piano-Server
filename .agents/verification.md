@@ -29,6 +29,16 @@ On 1 December 2026 (Singapore time), on `main` with Node.js 24.13.0, `npm --pref
 
 `npm --prefix ui run build` passed with the existing initial-bundle budget warning. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` passed all 10 tests. `npm --prefix server test` passed all 14 tests. A production Chrome smoke test with a disposable backend and simulated piano covered song selection, playback, pause, seek, volume, upload, and device disconnect.
 
+## Pull request smoke checks
+
+On 1 December 2026 (Singapore time), on `codex/rebuild-pr-smoke`, the previous GitHub run was traced to npm 10.9.9 rejecting the Angular lockfile before the build or tests. The clean Ubuntu 24.04 lockfile refresh used Node 22.23.5 and npm 11.21.3 with `install --package-lock-only --ignore-scripts`. It added the two missing optional Emnapi packages and refreshed peer metadata. Existing locked package versions and integrity hashes were preserved.
+
+On that Ubuntu checkout, both `npm audit --include=dev --audit-level=high` commands reported zero findings. Both `npm ci` commands preserved the manifests and lockfiles, all 14 backend tests passed, and the production Angular build and browser secret scan passed. The build retained the existing warning at 573.84 kB against the 500 kB initial-bundle budget.
+
+Actionlint and Bash syntax checks passed. Disposable Linux fixtures confirmed that an unavailable audit registry, a broken test, scanner input and download errors, and a synthetic secret in Git history or a directory each failed their check. The scanner diagnostics contained no fixture value.
+
+`.github/workflows/pr-smoke.yml` runs the Git history scan before dependency installation, then runs the Angular and backend jobs separately. It uses read-only permissions and publishes no artifacts. Require **PR Secret scan**, **PR Angular smoke**, and **PR Backend smoke** on `main` after they have passed on GitHub.
+
 ## Device protocol v1
 
 The device joins the default Socket.IO namespace. The server invites registration with `pianoIdentify {v}`. The device replies `deviceHello {v}` and the server responds `deviceWelcome {v}`. The server accepts one registered device at a time. Browser connections share the server playback snapshot.

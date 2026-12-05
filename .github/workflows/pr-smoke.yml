@@ -1,0 +1,100 @@
+name: Player Piano PR smoke checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-smoke-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: PR Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the checked-out Git history
+        run: bash .github/scripts/scan-secrets.sh git .
+
+  angular:
+    name: PR Angular smoke
+    needs: secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - name: Install the verified Angular npm CLI
+        run: bash .github/scripts/install-ui-npm.sh "$RUNNER_TEMP/piano-ui-npm"
+      - name: Audit Angular dependencies
+        run: node "$RUNNER_TEMP/piano-ui-npm/bin/npm-cli.js" --prefix ui audit --include=dev --audit-level=high
+      - name: Clean-install Angular dependencies
+        run: |
+          node "$RUNNER_TEMP/piano-ui-npm/bin/npm-cli.js" --prefix ui ci --include=dev --no-audit --no-fund
+          if ! git diff --quiet HEAD -- ui/package.json ui/package-lock.json; then
+            echo '::error::Angular dependency files changed during the clean install.'
+            exit 1
+          fi
+      - name: Run Angular tests in Chrome
+        run: |
+          CHROME_BIN="$(command -v google-chrome)"
+          export CHROME_BIN
+          node "$RUNNER_TEMP/piano-ui-npm/bin/npm-cli.js" --prefix ui test -- --no-watch --no-progress --browsers=ChromeHeadless
+      - name: Build, validate, and scan the browser output
+        run: |
+          node "$RUNNER_TEMP/piano-ui-npm/bin/npm-cli.js" --prefix ui run build -- --configuration production --source-map=false
+          dist=ui/dist/ui/browser
+          test -s "$dist/index.html"
+          grep -Fq 'name="piano-http-url" content="same-origin"' "$dist/index.html"
+          grep -Fq 'name="piano-socket-url" content="same-origin"' "$dist/index.html"
+          bash .github/scripts/scan-secrets.sh dir "$dist"
+
+  backend:
+    name: PR Backend smoke
+    needs: secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - name: Audit backend dependencies
+        run: npm --prefix server audit --include=dev --audit-level=high
+      - name: Clean-install backend dependencies
+        run: |
+          npm --prefix server ci --include=dev --no-audit --no-fund
+          if ! git diff --quiet HEAD -- server/package.json server/package-lock.json; then
+            echo '::error::Backend dependency files changed during the clean install.'
+            exit 1
+          fi
+      - name: Run backend tests with disposable data
+        run: npm --prefix server test
+      - name: Test NAS release verification and rollback
+        run: python3 -B -m unittest discover -s deploy/synology -p 'test_*.py'
