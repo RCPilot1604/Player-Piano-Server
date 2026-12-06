@@ -1,6 +1,7 @@
 import { DOCUMENT } from '@angular/common';
-import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { afterNextRender, Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
+import { serverUrl } from './server-url';
 import { SongListComponent } from './song-list/song-list.component';
 
 type Appearance = 'system' | 'light' | 'dark';
@@ -16,8 +17,10 @@ const appearanceKey = 'player-piano.appearance';
 export class AppComponent {
   private readonly document = inject(DOCUMENT);
   readonly appearance = signal<Appearance>('system');
+  readonly calibrationUrl = signal<string | null>(null);
 
   constructor() {
+    afterNextRender(() => this.calibrationUrl.set(serverUrl('http') + '/calibration'));
     try {
       const saved = this.document.defaultView?.localStorage.getItem(appearanceKey);
       if (saved === 'light' || saved === 'dark') this.applyAppearance(saved);

@@ -1,6 +1,9 @@
 <div class="app-shell">
   <header class="masthead">
     <h1><span class="brand-mark" aria-hidden="true"></span>Player Piano</h1>
+    @if (calibrationUrl(); as url) {
+      <a class="calibration-link" [href]="url">Calibration</a>
+    }
     <label class="appearance">
       <span>Appearance</span>
       <select #mode [value]="appearance()" (change)="setAppearance(mode.value)">

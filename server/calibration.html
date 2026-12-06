@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piano calibration</title>
+<link rel="stylesheet" href="/calibration/style.css">
+<script type="module" src="/calibration/panel.js"></script>
+</head>
+<body>
+<main>
+  <h1>Piano calibration</h1>
+  <section aria-labelledby="manual-title">
+    <h2 id="manual-title">Per-key velocity limits</h2>
+    <form id="limits-form">
+      <div class="fields">
+        <label>MIDI note <select id="note"></select></label>
+        <label>Minimum velocity <input id="minimum" type="number" min="0" max="127" required></label>
+        <label>Maximum velocity <input id="maximum" type="number" min="0" max="127" required></label>
+      </div>
+      <div class="actions">
+        <button id="save">Save limits</button>
+        <button type="button" id="reset">Use piano limits</button>
+      </div>
+    </form>
+    <form id="audition-form" class="actions">
+      <label>Test strike velocity <input id="test-velocity" type="number" min="0" max="127" value="64" required></label>
+      <button id="audition">Play test note</button>
+    </form>
+    <p id="note-status"></p>
+  </section>
+  <section aria-labelledby="sweep-title">
+    <h2 id="sweep-title">Acoustic sweep</h2>
+    <p>Pause playback and place the microphone in a fixed listening position. Keep its gain fixed and the room quiet throughout the sweep.</p>
+    <div class="fields">
+      <label>Microphone <select id="microphone"><option value="">System default</option></select></label>
+      <button id="list-inputs">Find microphones</button>
+    </div>
+    <label class="check"><input type="checkbox" id="characterize" checked> Measure changes to each phase’s PWM and duration</label>
+    <div class="actions">
+      <button id="start">Calibrate enabled keys</button>
+      <a href="/api/calibration/export" download="acoustic-calibration.json">Download measurements</a>
+    </div>
+  </section>
+  <section aria-labelledby="bounce-title">
+    <h2 id="bounce-title">Bounceback limit</h2>
+    <p>Tests two bounceback strikes at progressively shorter intervals. Uses the test velocity above.</p>
+    <label class="check"><input type="checkbox" id="bounce-all"> Test all enabled keys</label>
+    <div class="actions"><button id="bounce-start">Test bounceback</button></div>
+  </section>
+  <button id="stop" disabled>Stop calibration</button>
+  <progress id="progress" value="0" max="1" aria-label="Keys tested"></progress>
+  <p id="status" role="status"></p>
+</main>
+</body>
+</html>
