@@ -56,14 +56,18 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   const directory = await mkdtemp(path.join(tmpdir(), 'piano-acoustic-test-'));
   const database = path.join(directory, 'db.json');
   const app = await start({ host: '127.0.0.1', httpPort: 0, socketPort: 0, database, midiDirectory: directory, logger: false });
-  const piano = io('http://127.0.0.1:' + app.socketPort, { transports: ['websocket'], reconnection: false });
+  const socketUrl = 'http://127.0.0.1:' + app.socketPort;
+  const options = { transports: ['websocket'], reconnection: false };
+  const piano = io(socketUrl, options);
+  const browser = io(socketUrl, options);
   t.after(async () => {
+    browser.disconnect();
     piano.disconnect();
     await app.close();
     await rm(directory, { recursive: true, force: true });
   });
   const reply = (data, fields) => piano.emit('deviceCalibration', { v: 1, id: data.id, ...fields });
-  piano.on('pianoIdentify', () => piano.emit('deviceHello', { v: 1, acousticCalibration: 1 }));
+  piano.on('pianoIdentify', () => piano.emit('deviceHello', { v: 1, acousticCalibration: 1, freePlay: true }));
   piano.on('pianoCalibrationInfo', data => reply(data, { ...info, note: data.note }));
   piano.on('pianoCalibrationProbe', data => {
     assert.equal(data.note, 60);
@@ -87,6 +91,16 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   const status = await (await fetch(api + 'status/60')).json();
   assert.deepEqual(status.limits, [30, 110]);
   assert.equal(status.device.enabled[39], '1');
+  const freePlayKey = pressed => browser.timeout(2500).emitWithAck('freePlayKey', { note: 60, pressed });
+  assert.deepEqual(await freePlayKey(true), { ok: true });
+  const blockedRun = await post('begin', {});
+  assert.equal(blockedRun.ok, false);
+  assert.match((await blockedRun.json()).message, /Release free-play keys/);
+  assert.deepEqual(await freePlayKey(false), { ok: true });
+  const run = await (await post('begin', {})).json();
+  assert.ok(run.id);
+  assert.deepEqual(await freePlayKey(true), { ok: false, error: 'Finish piano calibration before using free play' });
+  assert.equal((await post('stop', { id: run.id })).ok, true);
   const audition = await post('audition', { note: 60, velocity: 70 });
   assert.deepEqual((await audition.json()).phases, phases);
   const stored = new AcousticCalibration({}, path.join(directory, 'acoustic-calibration.json'));

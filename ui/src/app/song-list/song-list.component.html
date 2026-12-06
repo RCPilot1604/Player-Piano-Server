@@ -1,25 +1,39 @@
-<section>
-    <div class="left-section">
-        <form class="search-bar" (submit)="$event.preventDefault(); search(filter.value, filterMode.value)">
-            <input type="text" placeholder="Search Songs" aria-label="Search songs" #filter>
-            <select #filterMode aria-label="Search field or category">
-                <option value="all">All</option>
-                <option value="title">Song Title</option>
-                <option value="composer">Composer</option>
-                <optgroup *ngIf="categories.length" label="Categories">
-                    <option *ngFor="let category of categories" [value]="'category:' + category">{{ category }}</option>
-                </optgroup>
-            </select>
-            <button type="submit">Search</button>
-        </form>
-        <mat-list>
-        <app-song *ngFor="let songComponent of visibleSongs" [song]="songComponent" (songClicked)="onSongClicked($event)"></app-song>
-        </mat-list>
-    </div>
-    <div class="right-section">
-    <p class="playback-status" role="status">{{ error }}</p>
+<div class="workspace">
+  <section id="piano-player" class="player panel" aria-label="Player">
     <app-current-song [playback]="playback"></app-current-song>
-    <mat-divider class="mobile-divider"></mat-divider>
+    <p class="playback-status error" role="status">{{ error }}</p>
+    <piano-roll [apiBase]="httpBase" [state]="playback?.visualization ?? null"
+      [freePlayAvailable]="playback?.freePlayAvailable === true"
+      (freePlayKey)="websocket.emit('freePlayKey', $event)"></piano-roll>
+  </section>
+
+  <section class="library panel" aria-labelledby="library-heading">
+    <div class="library-heading">
+      <h2 id="library-heading">Song library</h2>
+      <button type="button" (click)="openAddSongDialog()">Add song</button>
+      <a class="player-jump" href="#piano-player">Player</a>
     </div>
-</section>
-<piano-roll [apiBase]="httpBase" [state]="playback?.visualization ?? null"></piano-roll>
+    <form class="search" (ngSubmit)="search(filter.value, filterMode.value)">
+      <label for="song-search" class="visually-hidden">Search songs</label>
+      <input id="song-search" type="search" placeholder="Search songs" #filter>
+      <select #filterMode aria-label="Search field or category">
+        <option value="all">All fields</option>
+        <option value="title">Song title</option>
+        <option value="composer">Composer</option>
+        <optgroup *ngIf="categories.length" label="Categories">
+          <option *ngFor="let category of categories" [value]="'category:' + category">{{ category }}</option>
+        </optgroup>
+      </select>
+      <button class="primary" type="submit">Search</button>
+    </form>
+
+    <button class="manage-categories" type="button" (click)="openAddCategoryDialog()">Add category</button>
+
+    <ul *ngIf="visibleSongs.length; else noResults" class="songs" aria-label="Songs">
+      <li *ngFor="let entry of visibleSongs">
+        <app-song [song]="entry" [selected]="entry.id === playback?.song?.id" (songClicked)="onSongClicked($event)"></app-song>
+      </li>
+    </ul>
+    <ng-template #noResults><p class="empty">No songs to show.</p></ng-template>
+  </section>
+</div>

@@ -23,6 +23,22 @@ cl /nologo /EHsc /std:c++17 /Iinclude /Fo"%TEMP%\piano-buffer.obj" /Fe"%TEMP%\pi
 "%TEMP%\piano-buffer.exe"
 ```
 
+## UI dependency audit
+
+On 1 December 2026 (Singapore time), on `main` with Node.js 24.13.0, `npm --prefix ui ci` passed after the Angular 21 update. The live `npm --prefix ui audit` moved from 82 findings to zero. Live `npm audit` and `npm audit --omit=dev` reported zero findings in both `ui/` and `server/`.
+
+`npm --prefix ui run build` passed with the existing initial-bundle budget warning. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` passed all 10 tests. `npm --prefix server test` passed all 14 tests. A production Chrome smoke test with a disposable backend and simulated piano covered song selection, playback, pause, seek, volume, upload, and device disconnect.
+
+## Pull request smoke checks
+
+On 1 December 2026 (Singapore time), on `codex/rebuild-pr-smoke`, the previous GitHub run was traced to npm 10.9.9 rejecting the Angular lockfile before the build or tests. The clean Ubuntu 24.04 lockfile refresh used Node 22.23.5 and npm 11.21.3 with `install --package-lock-only --ignore-scripts`. It added the two missing optional Emnapi packages and refreshed peer metadata. Existing locked package versions and integrity hashes were preserved.
+
+On that Ubuntu checkout, both `npm audit --include=dev --audit-level=high` commands reported zero findings. Both `npm ci` commands preserved the manifests and lockfiles, all 14 backend tests passed, and the production Angular build and browser secret scan passed. The build retained the existing warning at 573.84 kB against the 500 kB initial-bundle budget.
+
+Actionlint and Bash syntax checks passed. Disposable Linux fixtures confirmed that an unavailable audit registry, a broken test, scanner input and download errors, and a synthetic secret in Git history or a directory each failed their check. The scanner diagnostics contained no fixture value.
+
+`.github/workflows/pr-smoke.yml` runs the Git history scan before dependency installation, then runs the Angular and backend jobs separately. It uses read-only permissions and publishes no artifacts. Require **PR Secret scan**, **PR Angular smoke**, and **PR Backend smoke** on `main` after they have passed on GitHub.
+
 ## Device protocol v1
 
 The device joins the default Socket.IO namespace. The server invites registration with `pianoIdentify {v}`. The device replies `deviceHello {v}` and the server responds `deviceWelcome {v}`. The server accepts one registered device at a time. Browser connections share the server playback snapshot.
@@ -36,9 +52,17 @@ The device joins the default Socket.IO namespace. The server invites registratio
 
 The device sends `deviceStatus {v, id, state, positionUs, reason?}`, with state `armed`, `playing`, `ended`, or `fault`. The ESP32 ignores stale sessions and duplicate sequence numbers. A sequence gap, late deadline, overfull queue, disconnect, or heartbeat timeout cancels the session and releases active outputs. Pause and seek start from a new session when playback resumes. Natural completion executes final-tick releases before clearing outputs.
 
+A free-play-capable firmware adds `freePlay: true` to `deviceHello`. The server signals availability in `playbackState.freePlayAvailable`. Free-play device events carry `v: 1` and `id: 0`. The `pianoFreePlayKey` event carries `note` and `pressed`, and presses include the current integer `volume`. The server sends `pianoFreePlayHeartbeat` while keys are held and `pianoFreePlayStop` to release all free-play keys before song preparation or when muted.
+
+For a hardware check, leave the player idle with no song selected. Press and hold an enabled key, then release it. Repeat at two volume levels and at zero, and try a two-key chord. Confirm release on touch cancellation, browser disconnect and starting a song while holding a key. Test that the ESP32 clears the outputs after losing its server connection.
+
+On `branch-free-play`, `npm --prefix server test` passed 14 tests. The Socket.IO integration test used two browsers and a simulated device to verify the volume on presses, key release, mute, disconnect and the transition to playback. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` passed 11 tests, including pointer press and cancellation with no song selected. `npm --prefix ui run build` passed with the existing bundle-budget warning. Physical actuation still requires a bench check.
+
+After adding the key shimmer, the ChromeHeadless suite passed all 12 tests. The rendering test samples the held key's canvas color, checks that the highlight moves between frames, and verifies that release clears it. The production UI build passed with the existing bundle-budget warning.
+
 ## Acoustic and bounceback calibration
 
-1. With the matching WebSocket firmware and actuator power enabled, open Options → Calibration. Open the panel on localhost or an HTTPS origin for microphone permission. Pause playback, return the LCD to playback mode, and choose a microphone fixed at the listening position. Keep input gain and piano setup fixed for the full run.
+1. With the matching WebSocket firmware and actuator power enabled, open Calibration in the page header. Open the panel on localhost or an HTTPS origin for microphone permission. Pause playback, return the LCD to playback mode, and choose a microphone fixed at the listening position. Keep input gain and piano setup fixed for the full run.
 2. Save a note's velocity range and restart the backend. Reopen the panel and verify the stored limits. Play test strikes across the range. Enable a sweep for the available actuators, first with phase tests disabled if time is limited.
 3. Download the measurements. Verify the commanded and observed durations for STARTUP, VELOCITY and HOLD, the repeat consistency, and the common weighted dBFS range. The optional phase tests estimate one-input sensitivities around one reference strike per key. They do not establish a global model of phase interactions. The browser uses a 100 ms K-weighted strike metric for relative loudness and does not measure absolute SPL.
 4. At several song volumes, measure isolated normal strikes on bass, middle and treble keys. Repeat after a physical or microphone change. Dense chords, a different hold length and the shorter bounceback envelope can change perceived output because the playback fit was measured on isolated 350 ms normal strikes.
@@ -47,6 +71,8 @@ The device sends `deviceStatus {v, id, state, positionUs, reason?}`, with state 
 The acoustic extension uses the optional device registration field acousticCalibration: 1. Capable devices accept acousticProfile on pianoPrepare. The value encodes the PWM range and ordered per-note bounds and lookup tables as hex. While idle, the server can request pianoCalibrationInfo, pianoCalibrationProbe or pianoCalibrationBounce. Each uses its own request ID and receives deviceCalibration with capability data, timed phase data or an error. pianoCalibrationCancel releases an active probe with the same ID.
 
 On branch-auto-calibration, npm --prefix server test passed 17 tests, including the mock bounceback limit, persisted manual limits and WebSocket probe exchange. The Angular production build completed with a bundle-budget warning. All 10 Angular tests passed in Chrome Headless. All three PlatformIO environments built. The microphone and physical mechanism still require bench measurements.
+
+On 6 December 2026, the merged server branch passed all 17 tests with `npm --prefix server test`, including checks that held free-play keys block calibration and that calibration blocks new free-play presses. With Node 24.22.3, the Angular build passed with the existing bundle-budget warning, all 12 ChromeHeadless tests passed, and `npm --prefix ui start` served the app on a temporary localhost port. The physical piano and microphone were outside this verification.
 
 ## Bench procedure
 
@@ -175,3 +201,19 @@ The server test tree was f61bfee5ad393679aad2b54deb0174ace9ceeb53. It matches th
 Two Chrome clients covered desktop and a 390 px layout at DPR 2. The mobile client reloaded during playback and recovered the shared state. Both clients exercised pause, seek and resume. There was no backward playhead motion. The longest sampled flat interval was 50.2 ms and canvas bounds stayed fixed. All completed playback sessions ended with zero recorded PWM on every touched key. The tests measured controller output markers with actuator power off.
 
 TShark 4.6.10 captured the ESP32 playback TCP flow through Npcap on Ethernet. It decoded and matched 1,354 device progress frames across the original score, first dense run and watchdog scenario. In the largest original-score gap, frames reached the host 389.31 ms apart although the ESP32 finished its writes 101.53 ms apart. Wireshark flagged one host-side TCP retransmission in that window. This locates the additional 287.78 ms before host packet capture for that interval. It does not identify the underlying Wi-Fi or access-point cause. No TCP zero-window markers were flagged in the three captures. Timing evidence and the scoped packet capture are in the local Windows temporary directory piano-websocket-release. The packet capture is local bench evidence.
+
+## Cosmetic upgrade verification
+
+On 30 November 2026 (Singapore time), Studio on `branch-cosmetic-upgrades` was built from merged server main `c01ccac`. The production build succeeded on Node.js 24.13.0 with a 549.05 kB initial bundle and the existing 512 kB warning. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` passed all 10 tests.
+
+Chrome 158 drove the production UI against a loopback backend, a disposable MIDI library, and a simulated Socket.IO piano. Checked system appearance changes, explicit light and dark selection, and persistence after refresh. Composer and category filtering, keyboard-range scrolling, the mobile player and library links, song selection, MIDI download and upload, duplicate-category and invalid-file feedback, modal cancel and landscape scrolling, Tile zoom, Play, Pause, seek, volume, and device disconnect passed. Checked for page overflow at 320, 390, 740, 768, 1024, and 1440 CSS px, including phone landscape. The scope of this run was browser behavior and the shared playback protocol with the simulator.
+
+The Studio, Walnut, and Signal palettes are in `ui/src/_player-theme.scss` on `branch-cosmetic-upgrades`, `branch-cosmetic-upgrades-walnut`, and `branch-cosmetic-upgrades-signal`, respectively. Local previews use `npm --prefix ui start`. Chrome captures are in the Windows temporary folder `player-piano-theme-reviews`.
+
+## Walnut cabinet finish
+
+On 1 December 2026 (Singapore time), the Walnut branch gained a veneer frame, ivory and dark wood key faces, a felt-colored strike line, and brass accents. The walnut texture is a 71,536-byte WebP built as a separate Angular asset. The displayed texture and key colors were checked in Chrome.
+
+The production build and all 10 Angular ChromeHeadless tests passed. The build reported the existing initial-bundle warning at 551.53 kB. The Chrome smoke test at 320–1440 CSS px passed on the disposable library and simulated piano, including phone landscape, appearance persistence, search and categories, MIDI upload and download, Play and Pause, volume, seeking, zoom measured at a known chord, and disconnect and reconnect. The screenshots are in the Windows temporary folder player-piano-ux-review as walnut-cabinet-desktop-light.png and walnut-cabinet-mobile-dark.png.
+
+The veneer at ui/src/walnut-veneer.webp was generated with the built-in ImageGen tool and resized for the web. The generation prompt was “Use case: photorealistic-natural. Asset type: background material for a classic walnut piano cabinet in a web interface. A flat edge-to-edge macro photograph of one continuous sheet of mid-brown dark American walnut veneer, horizontal open grain with subtle long wavy cathedral patterns and fine dark pores. Satin oil finish, warm chestnut and dark cocoa tones, natural tonal variation visible under gentle perfectly diffuse lighting. Straight-on 2D orthographic scan, landscape, grain runs left to right through the whole image. No object edges, seams, boards, knots, bright reflections, cast shadows, text or watermark. This will be cropped to narrow horizontal rails.”

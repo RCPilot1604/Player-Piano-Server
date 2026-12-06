@@ -7,6 +7,7 @@ export interface PlaybackState {
   position: number;
   volume: number;
   deviceConnected: boolean;
+  freePlayAvailable?: boolean;
   error: string | null;
   visualization?: VisualizationState;
 }

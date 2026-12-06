@@ -26,6 +26,9 @@ class Playback {
     this.nextId = 0;
     this.positionUs = 0;
     this.volume = 50;
+    this.freePlaySupported = false;
+    this.freePlayKeys = new Map();
+    this.freePlayHeartbeatAt = 0;
     this.error = null;
     this.visualizationEpoch = 0;
   }
@@ -52,6 +55,7 @@ class Playback {
       position: durationUs ? positionUs / durationUs * 100 : 0,
       volume: this.volume,
       deviceConnected: this.device !== null,
+      freePlayAvailable: this.freePlaySupported && !this.session,
       error: this.error,
       visualization: {
         revision: this.score?.revision ?? null,
@@ -65,9 +69,10 @@ class Playback {
     };
   }
 
-  attach(socket) {
+  attach(socket, freePlaySupported = false) {
     if (this.device && this.device !== socket) return false;
     this.device = socket;
+    this.freePlaySupported = freePlaySupported;
     this.error = null;
     this.publish();
     return true;
@@ -77,6 +82,8 @@ class Playback {
     if (this.device !== socket) return;
     this.stop('Piano disconnected');
     this.device = null;
+    this.freePlaySupported = false;
+    this.freePlayKeys.clear();
     this.publish();
   }
 
@@ -141,6 +148,7 @@ class Playback {
       }));
     }
     this.error = null;
+    this.releaseFreePlay();
     this.session = {
       id: ++this.nextId,
       startUs: this.positionUs,
@@ -190,7 +198,47 @@ class Playback {
   adjustVolume(value) {
     this.volume = Math.round(percentage(value));
     if (this.session) this.send('pianoVolume', { volume: this.volume });
+    else if (this.volume === 0) this.releaseFreePlay();
     this.publish();
+  }
+
+  freePlayKey(socket, { note, pressed } = {}) {
+    if (!Number.isInteger(note) || note < 21 || note > 108 || typeof pressed !== 'boolean') {
+      throw new Error('Expected a piano key and press or release');
+    }
+    if (!this.freePlaySupported || this.session) return;
+    if (pressed && (this.acousticCalibration?.run || this.acousticCalibration?.pending?.probe)) {
+      throw new Error('Finish piano calibration before using free play');
+    }
+    let holders = this.freePlayKeys.get(note);
+    if (pressed && this.volume > 0) {
+      if (!holders) {
+        holders = new Set();
+        this.freePlayKeys.set(note, holders);
+        this.sendFreePlay('pianoFreePlayKey', { note, pressed, volume: this.volume });
+      }
+      holders.add(socket);
+    } else if (!pressed && holders?.delete(socket) && holders.size === 0) {
+      this.freePlayKeys.delete(note);
+      this.sendFreePlay('pianoFreePlayKey', { note, pressed });
+    }
+  }
+
+  releaseBrowserKeys(socket) {
+    for (const note of this.freePlayKeys.keys()) {
+      this.freePlayKey(socket, { note, pressed: false });
+    }
+  }
+
+  releaseFreePlay() {
+    if (!this.freePlayKeys.size) return;
+    this.freePlayKeys.clear();
+    this.sendFreePlay('pianoFreePlayStop');
+  }
+
+  sendFreePlay(name, fields = {}) {
+    this.device?.emit(name, { v: VERSION, id: 0, ...fields });
+    this.freePlayHeartbeatAt = this.clock();
   }
 
   send(name, fields = {}) {
@@ -298,8 +346,13 @@ class Playback {
 
   tick() {
     const session = this.session;
-    if (!session) return;
     const now = this.clock();
+    if (!session) {
+      if (this.freePlayKeys.size && now - this.freePlayHeartbeatAt >= HEARTBEAT_MS) {
+        this.sendFreePlay('pianoFreePlayHeartbeat');
+      }
+      return;
+    }
     if (now - session.updatedAt >= DEVICE_TIMEOUT_MS) {
       this.traceDevice('deviceProgressTimeout', {
         state: session.state, lastReportedUs: this.positionUs, throughUs: session.throughUs,

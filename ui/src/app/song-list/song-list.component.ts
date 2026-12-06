@@ -1,11 +1,13 @@
-import { AfterViewInit, Component, DestroyRef, ViewChild, inject } from '@angular/core';
+import { AfterViewInit, Component, DestroyRef, ViewChild, inject, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SongEntry } from '../song-entry';
 import { SongComponent } from '../song/song.component';
 import { SongsService } from '../songs.service';
 import { NgForOf, NgIf } from '@angular/common';
-import { MatListModule } from '@angular/material/list';
-import { MatDivider } from '@angular/material/divider';
+import { FormsModule } from '@angular/forms';
+import { MatDialog } from '@angular/material/dialog';
+import { AddSongDialogComponent } from '../add-song-dialog/add-song-dialog.component';
+import { AddCategoryDialogComponent } from '../add-category-dialog/add-category-dialog/add-category-dialog.component';
 import { CurrentSongComponent } from '../current-song/current-song.component';
 import { CategoryService } from '../categories.service';
 import { WebsocketService } from '../current-song/websocket.service';
@@ -14,8 +16,9 @@ import { PianoRollComponent } from '../piano-roll/piano-roll.component';
 import { serverUrl } from '../server-url';
 @Component({
   selector: 'app-song-list',
-  imports: [CurrentSongComponent, SongComponent, PianoRollComponent, NgForOf, NgIf, MatListModule, MatDivider],
+  imports: [CurrentSongComponent, SongComponent, PianoRollComponent, NgForOf, NgIf, FormsModule],
   templateUrl: './song-list.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './song-list.component.css'
 })
 export class SongListComponent implements AfterViewInit {
@@ -32,6 +35,7 @@ export class SongListComponent implements AfterViewInit {
   private searchQuery = '';
   private searchMode = 'all';
   private destroyRef = inject(DestroyRef);
+  private dialog = inject(MatDialog);
   constructor(private categoryService: CategoryService) {}
 
   ngOnInit() {
@@ -87,5 +91,21 @@ export class SongListComponent implements AfterViewInit {
 
   onSongClicked(song: SongEntry) {
     this.websocket.emit('loadMidi', song.midiPath);
+  }
+
+  openAddSongDialog(): void {
+    const dialog = this.dialog.open(AddSongDialogComponent, {
+      width: '28rem', maxWidth: 'calc(100vw - 1.5rem)', maxHeight: '90dvh', ariaLabelledBy: 'add-song-heading',
+    });
+    dialog.componentInstance.songAdded.subscribe(() => this.refreshSongs());
+  }
+
+  openAddCategoryDialog(): void {
+    const dialog = this.dialog.open(AddCategoryDialogComponent, {
+      width: '25rem', maxWidth: 'calc(100vw - 1.5rem)', maxHeight: '90dvh', ariaLabelledBy: 'add-category-heading',
+    });
+    dialog.afterClosed().subscribe(added => {
+      if (added) this.refreshCategories();
+    });
   }
 }

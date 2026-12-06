@@ -1,53 +1,49 @@
-import { Component,inject } from '@angular/core';
-import { FormControl, FormGroup, ReactiveFormsModule} from '@angular/forms';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
+import { NgIf } from '@angular/common';
+import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
+import { MatDialogRef } from '@angular/material/dialog';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { CategoryService } from '../../categories.service';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
-import { MatDialogContent, MatDialogActions,MatDialogRef } from '@angular/material/dialog';
-import { MatSelectModule } from '@angular/material/select';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { MatButton } from '@angular/material/button';
 
 @Component({
   selector: 'app-add-category-dialog',
-  imports: [ReactiveFormsModule, MatDialogContent, MatFormFieldModule, 
-      MatInputModule, MatSelectModule, MatSnackBarModule,MatDialogActions,MatButton],
+  imports: [NgIf, ReactiveFormsModule],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <div id="dialog-title">
-    <h2 mat-dialog-title>Add New Category</h2>
+    <div class="library-dialog">
+      <h2 id="add-category-heading">Add category</h2>
+      <form [formGroup]="newCategoryForm" (ngSubmit)="addNewCategory()">
+        <label for="newCategory">Category name</label>
+        <input type="text" id="newCategory" formControlName="category" required>
+        <p *ngIf="error" class="error" role="alert">{{ error }}</p>
+        <div class="dialog-actions">
+          <button type="button" (click)="onCancel()">Cancel</button>
+          <button class="primary" type="submit" [disabled]="!newCategoryForm.valid">Save</button>
+        </div>
+      </form>
     </div>
-    <form [formGroup]="newCategoryForm" (ngSubmit)="addNewCategory()">
-    <mat-dialog-content>
-      <mat-form-field appearance="fill">
-        <mat-label>Category Name</mat-label>
-        <input matInput formControlName="category" id="newCategory" required>
-      </mat-form-field>
-    </mat-dialog-content>
-    <mat-dialog-actions>
-      <button mat-button type="button" (click)="onCancel()">Cancel</button>
-      <button mat-button color="primary" type="submit" [disabled]=!newCategoryForm.valid>Save</button>
-    </mat-dialog-actions>
-    </form>
   `,
-  styleUrl: './add-category-dialog.component.css'
 })
 export class AddCategoryDialogComponent {
-  constructor( private categoryService: CategoryService, private dialogRef: MatDialogRef<AddCategoryDialogComponent>) { }
-  private _snackBar = inject(MatSnackBar);
-  newCategoryForm = new FormGroup(
-    {
-      category: new FormControl(''),
-    }
-  );
+  private readonly categoryService = inject(CategoryService);
+  private readonly dialogRef = inject(MatDialogRef<AddCategoryDialogComponent>);
+  private readonly snackBar = inject(MatSnackBar);
+
+  readonly newCategoryForm = new FormGroup({
+    category: new FormControl('', { nonNullable: true }),
+  });
+  error: string | null = null;
+
   addNewCategory(): void {
-    const category = this.newCategoryForm.value.category ?? '';
-    this.categoryService.addCategory(category).subscribe({
+    if (!this.newCategoryForm.valid) return;
+    this.error = null;
+    this.categoryService.addCategory(this.newCategoryForm.getRawValue().category).subscribe({
       next: () => {
         this.dialogRef.close(true);
-        this._snackBar.open('Category added successfully', 'Close', { duration: 3000 });
+        this.snackBar.open('Category added successfully', 'Close', { duration: 3000 });
       },
       error: response => {
-        this._snackBar.open(response.error?.message ?? 'Unable to add the category.', 'Close');
+        this.error = response.error?.message ?? 'Unable to add the category.';
       },
     });
   }

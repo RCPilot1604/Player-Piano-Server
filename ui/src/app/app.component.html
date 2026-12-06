@@ -1,29 +1,20 @@
-<main>
-  <mat-toolbar-row class="header">
-    <span class = "logo">
-      <mat-icon id="piano-icon">piano</mat-icon>
-      <h2 id="name">Player Piano Control Webapp</h2>
-    </span>
-    <button mat-icon-button [matMenuTriggerFor]="menu" id="side-menu" aria-label="Options">
-      <mat-icon>menu</mat-icon>
-    </button>
-    <mat-menu #menu="matMenu">
-      <button mat-menu-item (click)="openAddSongDialog()">
-        <mat-icon>library_music</mat-icon>
-        <span>Add New Song</span>
-      </button>
-      <button mat-menu-item (click)="openAddCategoryDialog()">
-        <mat-icon>category</mat-icon>
-        <span>Add New Category</span>
-      </button>
-      @if (calibrationUrl(); as url) {
-        <a mat-menu-item [href]="url">
-          <mat-icon>tune</mat-icon>
-          <span>Calibration</span>
-        </a>
-      }
-    </mat-menu>
-  </mat-toolbar-row>
-  <app-song-list></app-song-list>
-  <router-outlet />
-</main>
+<div class="app-shell">
+  <header class="masthead">
+    <h1><span class="brand-mark" aria-hidden="true"></span>Player Piano</h1>
+    @if (calibrationUrl(); as url) {
+      <a class="calibration-link" [href]="url">Calibration</a>
+    }
+    <label class="appearance">
+      <span>Appearance</span>
+      <select #mode [value]="appearance()" (change)="setAppearance(mode.value)">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </header>
+  <main>
+    <app-song-list></app-song-list>
+    <router-outlet />
+  </main>
+</div>

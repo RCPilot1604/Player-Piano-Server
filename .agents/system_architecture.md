@@ -12,11 +12,17 @@ Branch `branch-auto-calibration` uses the Angular browser client and a NestJS ba
 
 The browser commands are `loadMidi`, `play`, `pause`, `seek` (numeric percent), and `volume` (string or numeric percent). It receives `timeUpdate` (numeric percent) and `playbackState` (song, state, position, volume, device status and error). Command errors are sent as `playbackError`.
 
-The Calibration menu opens a same-origin panel served at /calibration by the backend. It captures mono audio in the browser with software gain, noise suppression and echo cancellation disabled. An AudioWorklet computes short K-weighted energy frames. The browser sends only strike measurements and trial decisions. The server coordinates one calibration run at a time and persists manual limits, raw phase measurements, the current loudness fit and bounceback outcomes in acoustic-calibration.json by default.
+The Calibration link in the page header opens the panel served at /calibration by the backend. It captures mono audio in the browser with software gain, noise suppression and echo cancellation disabled. An AudioWorklet computes short K-weighted energy frames. The browser sends only strike measurements and trial decisions. The server coordinates one calibration run at a time and persists manual limits, raw phase measurements, the current loudness fit and bounceback outcomes in acoustic-calibration.json by default.
 
 The ESP32 advertises acoustic calibration during registration. The server adds a compact per-key profile to playback preparation when supported, preserving the existing MIDI timing and velocity fields. The ESP32 applies the current volume to the per-key inverse loudness lookup as it schedules strikes. Firmware without that capability continues to use its local settings.
 
 See the [verification document](verification.md) for setup, the wire contract, the tested repository revisions, and the bench procedure.
+
+## Free play
+
+On an idle device that advertises free play, the piano-roll keyboard sends `freePlayKey {note, pressed}` on pointer press and release. The server uses the global volume for each strike and tracks which browsers hold each key. It releases a key after its last holder lets go or disconnects, and clears all held keys on mute or when song playback starts. Release held keys before starting calibration. Calibration runs and test strikes reject new free-play presses.
+
+A held key uses the lead tile color and a moving highlight until release. With reduced motion enabled, the key shows only the color.
 
 ## Falling-note visualization
 

@@ -133,6 +133,8 @@ class AcousticCalibration {
   request(name, fields = {}) {
     if (!this.capable()) throw new Error('Connect a piano with acoustic calibration firmware');
     if (this.pending) throw new Error('A piano calibration request is already pending');
+    const probe = name !== 'pianoCalibrationInfo';
+    if (probe && this.playback.freePlayKeys?.size) throw new Error('Release free-play keys before calibration');
     const socket = this.playback.device;
     const id = ++this.requestId;
     return new Promise((resolve, reject) => {
@@ -141,7 +143,7 @@ class AcousticCalibration {
         socket.emit('pianoCalibrationCancel', { v: VERSION, id });
         reject(new Error('No reply from the piano'));
       }, 2500);
-      this.pending = { id, socket, timeout, resolve, reject, probe: name !== 'pianoCalibrationInfo' };
+      this.pending = { id, socket, timeout, resolve, reject, probe };
       socket.emit(name, { v: VERSION, id, ...fields });
     });
   }
@@ -226,6 +228,7 @@ class AcousticCalibration {
   }
 
   async begin({ microphone, characterize, mode, selectedNote, velocity }) {
+    if (this.playback.freePlayKeys?.size) throw new Error('Release free-play keys before calibration');
     if (this.playback.session || this.run || this.pending || this.saving) {
       throw new Error('Pause playback and wait for other calibration requests to finish');
     }

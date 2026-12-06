@@ -1,39 +1,46 @@
-import { afterNextRender, Component, signal, ViewChild } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+import { afterNextRender, Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { serverUrl } from './server-url';
 import { SongListComponent } from './song-list/song-list.component';
-import { MatToolbarRow } from '@angular/material/toolbar';
-import { MatIconModule } from '@angular/material/icon';
-import { MatButtonModule } from '@angular/material/button';
-import { MatMenuModule } from '@angular/material/menu';
-import { AddSongDialogComponent } from './add-song-dialog/add-song-dialog.component';
-import { MatDialog } from '@angular/material/dialog';
-import { AddCategoryDialogComponent } from './add-category-dialog/add-category-dialog/add-category-dialog.component';
+
+type Appearance = 'system' | 'light' | 'dark';
+const appearanceKey = 'player-piano.appearance';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, SongListComponent, MatToolbarRow, MatIconModule, MatButtonModule, MatMenuModule],
+  imports: [RouterOutlet, SongListComponent],
   templateUrl: './app.component.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './app.component.css'
 })
 export class AppComponent {
-  title = 'ui';
+  private readonly document = inject(DOCUMENT);
+  readonly appearance = signal<Appearance>('system');
   readonly calibrationUrl = signal<string | null>(null);
-  @ViewChild(SongListComponent) private songList?: SongListComponent;
 
-  constructor(private dialog: MatDialog) {
+  constructor() {
     afterNextRender(() => this.calibrationUrl.set(serverUrl('http') + '/calibration'));
+    try {
+      const saved = this.document.defaultView?.localStorage.getItem(appearanceKey);
+      if (saved === 'light' || saved === 'dark') this.applyAppearance(saved);
+    } catch {
+      // The system setting remains available when browser storage is blocked.
+    }
   }
 
-  openAddSongDialog(): void {
-    const dialogRef = this.dialog.open(AddSongDialogComponent);
-    dialogRef.componentInstance.songAdded.subscribe(() => this.songList?.refreshSongs());
+  setAppearance(value: string) {
+    if (value !== 'system' && value !== 'light' && value !== 'dark') return;
+    this.applyAppearance(value);
+    try {
+      this.document.defaultView?.localStorage.setItem(appearanceKey, value);
+    } catch {
+      // The choice still applies until the page closes.
+    }
   }
 
-  openAddCategoryDialog(): void {
-    const dialogRef = this.dialog.open(AddCategoryDialogComponent);
-    dialogRef.afterClosed().subscribe(added => {
-      if (added) this.songList?.refreshCategories();
-    });
+  private applyAppearance(value: Appearance) {
+    this.appearance.set(value);
+    this.document.documentElement.dataset['appearance'] = value;
   }
 }
