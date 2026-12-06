@@ -78,6 +78,32 @@ reenabling updates. The project directory stays the base for relative bind
 mounts, and the existing library, ESP32 port, NGINX configuration, and HTTPS
 login stay in use.
 
+For the calibration page, add these locations to the NAS NGINX server block.
+The release updates the UI and backend image, so apply this configuration on
+the NAS. Both locations inherit the existing login and proxy headers.
+
+```nginx
+location = /calibration {
+    proxy_pass http://$piano_backend:3000;
+}
+
+location /calibration/ {
+    proxy_pass http://$piano_backend:3000;
+}
+```
+
+From the NAS project directory, validate and reload NGINX.
+
+```sh
+docker compose exec -T nginx nginx -t
+docker compose exec -T nginx nginx -s reload
+```
+
+After a release with the calibration assets activates, open `/calibration`
+over HTTPS and check that the page, stylesheet, panel script, and meter
+worklet load. The existing `/api/` location already covers calibration API
+requests.
+
 After a successful activation, check the existing HTTPS site, the song library,
 Socket.IO, and the ESP32. Then register a root-run **DSM → Control Panel → Task
 Scheduler → Scheduled Task → User-defined script** every five minutes. Use this

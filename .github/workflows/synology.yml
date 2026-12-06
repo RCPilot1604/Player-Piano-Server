@@ -100,10 +100,22 @@ jobs:
                 if (!api.ok || !Array.isArray(await api.json())) process.exit(1);
                 const socket = await fetch("http://127.0.0.1:1234/socket.io/?EIO=4&transport=polling", {signal: AbortSignal.timeout(1500)});
                 if (!socket.ok || !(await socket.text()).startsWith("0{")) process.exit(1);
+                for (const [path, type] of [
+                  ["/calibration", "text/html"],
+                  ["/calibration/style.css", "text/css"],
+                  ["/calibration/panel.js", "text/javascript"],
+                  ["/calibration/meter.js", "text/javascript"],
+                ]) {
+                  const response = await fetch("http://127.0.0.1:3000" + path, {signal: AbortSignal.timeout(1500)});
+                  if (!response.ok || !response.headers.get("content-type")?.startsWith(type) || !(await response.text()).trim()) {
+                    console.error("Calibration smoke test failed for " + path + " (HTTP " + response.status + ")");
+                    process.exit(1);
+                  }
+                }
               })().catch(() => process.exit(1));
             '; then break; fi
             if [[ "$attempt" = 30 ]]; then
-              echo "::error::The ARM64 backend failed its HTTP or Socket.IO smoke test."
+              echo "::error::The ARM64 backend failed its API, Socket.IO, or calibration smoke test."
               exit 1
             fi
             sleep 2
