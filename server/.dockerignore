@@ -3,3 +3,5 @@
 !package.json
 !package-lock.json
 !*.js
+!calibration.html
+!calibration.css

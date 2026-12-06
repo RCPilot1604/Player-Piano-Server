@@ -3,6 +3,6 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY --chown=node:node *.js ./
+COPY --chown=node:node *.js calibration.html calibration.css ./
 USER node
 CMD ["node", "main.js"]
