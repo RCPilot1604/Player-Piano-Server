@@ -120,10 +120,27 @@ test('two browsers and a device exchange song playback and free play over real W
   observer.disconnect();
   const rejoined = connect();
   assert.equal((await until(rejoined, 'playbackState')).state, 'playing');
-  const paused = until(rejoined, 'playbackState', state => state.state === 'paused' && !state.deviceConnected);
-  piano.disconnect();
-  await paused;
   assert.equal(countKeys.mock.callCount(), 0);
+  piano.off('pianoFreePlayKey', countKeys);
+
+  const paused = until(rejoined, 'playbackState', state => state.state === 'paused');
+  const stop = until(piano, 'pianoStop');
+  browser1.emit('pause');
+  const pausedState = await paused;
+  assert.equal(pausedState.song.id, song.id);
+  assert.equal(pausedState.freePlayAvailable, true);
+  assert.deepEqual(await stop, { v: 1, id: command.id });
+
+  const pausedDown = until(piano, 'pianoFreePlayKey');
+  browser1.emit('freePlayKey', { note: 72, pressed: true });
+  assert.deepEqual(await pausedDown, { v: 1, id: 0, note: 72, pressed: true, volume: 81 });
+  const pausedUp = until(piano, 'pianoFreePlayKey');
+  browser1.emit('freePlayKey', { note: 72, pressed: false });
+  assert.deepEqual(await pausedUp, { v: 1, id: 0, note: 72, pressed: false });
+
+  const disconnected = until(rejoined, 'playbackState', state => !state.deviceConnected);
+  piano.disconnect();
+  assert.equal((await disconnected).freePlayAvailable, false);
   assert.equal((await fetch(api + 'crud/' + song.id, { method: 'DELETE' })).status, 200);
   assert.equal((await fetch(tilesUrl)).status, 404);
 });
