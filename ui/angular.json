@@ -27,6 +27,7 @@
               }
             ],
             "styles": [
+              "../server/player-theme.css",
               "src/styles.scss"
             ],
             "scripts": []
@@ -89,6 +90,7 @@
               }
             ],
             "styles": [
+              "../server/player-theme.css",
               "src/styles.scss"
             ],
             "scripts": []

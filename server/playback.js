@@ -129,6 +129,9 @@ class Playback {
     if (this.session) return;
     if (!this.score) throw new Error('Select a song first');
     if (!this.device) throw new Error('Piano is disconnected');
+    const calibration = this.acousticCalibration;
+    if (calibration?.run || calibration?.pending?.probe) throw new Error('Finish piano calibration before starting playback');
+    const acousticProfile = calibration?.capable() ? calibration.wireProfile() : undefined;
     if (this.positionUs >= this.score.durationUs) this.positionUs = 0;
     const nextEvent = this.score.events.findIndex(event => event[0] >= this.positionUs);
     const eventIndex = nextEvent === -1 ? this.score.events.length : nextEvent;
@@ -158,7 +161,10 @@ class Playback {
       heartbeatAt: now,
     };
     this.visualizationEpoch++;
-    this.send('pianoPrepare', { positionUs: this.positionUs, durationUs: this.score.durationUs, volume: this.volume });
+    this.send('pianoPrepare', {
+      positionUs: this.positionUs, durationUs: this.score.durationUs, volume: this.volume,
+      ...(acousticProfile ? { acousticProfile } : {}),
+    });
     this.fill(this.positionUs + STARTUP_BUFFER_US, 0);
     this.send('pianoArm');
     this.publish();
@@ -201,6 +207,9 @@ class Playback {
       throw new Error('Expected a piano key and press or release');
     }
     if (!this.freePlaySupported || this.session) return;
+    if (pressed && (this.acousticCalibration?.run || this.acousticCalibration?.pending?.probe)) {
+      throw new Error('Finish piano calibration before using free play');
+    }
     let holders = this.freePlayKeys.get(note);
     if (pressed && this.volume > 0) {
       if (!holders) {

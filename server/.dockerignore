@@ -3,3 +3,8 @@
 !package.json
 !package-lock.json
 !*.js
+!calibration-pitch.mjs
+!calibration.html
+!calibration.css
+!player-theme.css
+!walnut-veneer.webp
