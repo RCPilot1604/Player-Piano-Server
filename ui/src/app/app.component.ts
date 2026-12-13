@@ -11,8 +11,7 @@ const appearanceKey = 'player-piano.appearance';
   selector: 'app-root',
   imports: [RouterOutlet, SongListComponent],
   templateUrl: './app.component.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrl: './app.component.css'
+  changeDetection: ChangeDetectionStrategy.Eager
 })
 export class AppComponent {
   private readonly document = inject(DOCUMENT);

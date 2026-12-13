@@ -407,6 +407,19 @@ function action(handler) {
   };
 }
 
+function linkLocalKeyboard() {
+  const localHosts = ['localhost', '127.0.0.1', '[::1]'];
+  if (!localHosts.includes(location.hostname) || location.protocol !== 'http:' || !location.port) return;
+  const referrer = document.referrer ? new URL(document.referrer) : null;
+  if (referrer?.origin === location.origin) return;
+
+  // Angular serves the dev keyboard on a separate port from the calibration backend.
+  const keyboard = new URL('/', location.href);
+  keyboard.port = referrer?.hostname === location.hostname && referrer.protocol === location.protocol && referrer.port
+    ? referrer.port : '4200';
+  element('keyboard-link').href = keyboard.href;
+}
+
 function applyAppearance(saved) {
   const mode = saved === 'light' || saved === 'dark' ? saved : 'system';
   document.documentElement.dataset.appearance = mode;
@@ -757,6 +770,7 @@ window.addEventListener('pagehide', () => {
   if (current?.id) navigator.sendBeacon('/api/calibration/stop',
     new Blob([JSON.stringify({ id: current.id })], { type: 'application/json' }));
 });
+linkLocalKeyboard();
 new ResizeObserver(drawPlot).observe(element('plot'));
 chooseKey(60, true, false);
 refresh().catch(error => setStatus(error.message));

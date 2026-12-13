@@ -85,7 +85,9 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   });
   const page = await fetch(origin + '/calibration');
   assert.match(page.headers.get('content-type'), /text\/html/);
-  assert.match(await page.text(), /Bounceback limit/);
+  const markup = await page.text();
+  assert.match(markup, /Bounceback limit/);
+  assert.match(markup, /<a class="masthead-button" id="keyboard-link" href="\/">Keyboard<\/a>/);
   assert.equal((await fetch(origin + '/calibration/meter.js')).status, 200);
   assert.equal((await fetch(origin + '/calibration/pitch.js')).status, 200);
   const theme = await fetch(origin + '/calibration/player-theme.css');
