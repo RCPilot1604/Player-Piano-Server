@@ -11,16 +11,15 @@ const appearanceKey = 'player-piano.appearance';
   selector: 'app-root',
   imports: [RouterOutlet, SongListComponent],
   templateUrl: './app.component.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrl: './app.component.css'
+  changeDetection: ChangeDetectionStrategy.Eager
 })
 export class AppComponent {
   private readonly document = inject(DOCUMENT);
   readonly appearance = signal<Appearance>('system');
-  readonly calibrationUrl = signal<string | null>(null);
+  readonly backendUrl = signal<string | null>(null);
 
   constructor() {
-    afterNextRender(() => this.calibrationUrl.set(serverUrl('http') + '/calibration'));
+    afterNextRender(() => this.backendUrl.set(serverUrl('http')));
     try {
       const saved = this.document.defaultView?.localStorage.getItem(appearanceKey);
       if (saved === 'light' || saved === 'dark') this.applyAppearance(saved);

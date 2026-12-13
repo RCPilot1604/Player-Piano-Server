@@ -12,14 +12,18 @@
 <div class="app-shell">
   <header class="masthead">
     <div class="masthead-title"><span class="brand-mark" aria-hidden="true"></span>Player Piano</div>
-    <label class="appearance">
-      <span>Appearance</span>
-      <select id="appearance">
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </label>
+    <div class="masthead-controls">
+      <a class="masthead-button" id="keyboard-link" href="/">Keyboard</a>
+      <a class="masthead-button" href="/api/calibration/ota" target="_blank" rel="noopener noreferrer">OTA Upload</a>
+      <label class="appearance">
+        <span>Appearance</span>
+        <select id="appearance">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </div>
   </header>
   <main>
     <header class="page-heading">

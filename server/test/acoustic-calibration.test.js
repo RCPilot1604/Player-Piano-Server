@@ -57,8 +57,10 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   const database = path.join(directory, 'db.json');
   const app = await start({ host: '127.0.0.1', httpPort: 0, socketPort: 0, database, midiDirectory: directory, logger: false });
   const socketUrl = 'http://127.0.0.1:' + app.socketPort;
+  const origin = 'http://127.0.0.1:' + app.httpPort;
+  const api = origin + '/api/calibration/';
   const options = { transports: ['websocket'], reconnection: false };
-  const piano = io(socketUrl, options);
+  const piano = io(socketUrl, { ...options, autoConnect: false, extraHeaders: { 'X-Forwarded-For': '192.0.2.50' } });
   const browser = io(socketUrl, options);
   t.after(async () => {
     browser.disconnect();
@@ -74,18 +76,28 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
     assert.equal(data.velocity, 70);
     reply(data, { minPwm: 0, maxPwm: 140, phases });
   });
+  const offlineOta = await fetch(api + 'ota', { redirect: 'manual' });
+  assert.equal(offlineOta.status, 503);
+  assert.match((await offlineOta.json()).message, /Connect the ESP32/);
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('No device welcome')), 2500);
     piano.once('deviceWelcome', () => { clearTimeout(timeout); resolve(); });
+    piano.connect();
   });
-  const origin = 'http://127.0.0.1:' + app.httpPort;
-  const api = origin + '/api/calibration/';
+  const ota = await fetch(api + 'ota', { redirect: 'manual' });
+  assert.equal(ota.status, 302);
+  assert.equal(ota.headers.get('location'), 'https://127.0.0.1:8443/');
+  assert.equal(ota.headers.get('cache-control'), 'no-store');
+  await ota.text();
   const post = (route, body) => fetch(api + route, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   const page = await fetch(origin + '/calibration');
   assert.match(page.headers.get('content-type'), /text\/html/);
-  assert.match(await page.text(), /Bounceback limit/);
+  const markup = await page.text();
+  assert.match(markup, /Bounceback limit/);
+  assert.match(markup, /OTA Upload<\/a>/);
+  assert.match(markup, /<a class="masthead-button" id="keyboard-link" href="\/">Keyboard<\/a>/);
   assert.equal((await fetch(origin + '/calibration/meter.js')).status, 200);
   assert.equal((await fetch(origin + '/calibration/pitch.js')).status, 200);
   const theme = await fetch(origin + '/calibration/player-theme.css');
