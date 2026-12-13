@@ -19,6 +19,7 @@ class LoudnessMeter extends AudioWorkletProcessor {
     this.shelf = new Biquad([1.53512485958697, -2.69169618940638, 1.19839281085285],
       [-1.69065929318241, 0.73248077421585]);
     this.highPass = new Biquad([1, -2, 1], [-1.99004745483398, 0.99007225036621]);
+    this.pcm = new Float32Array(240);
     this.count = this.energy = this.peak = 0;
   }
   process([channels]) {
@@ -26,8 +27,9 @@ class LoudnessMeter extends AudioWorkletProcessor {
       const weighted = this.highPass.process(this.shelf.process(sample));
       this.energy += weighted * weighted;
       this.peak = Math.max(this.peak, Math.abs(sample));
-      if (++this.count === 240) {
-        this.port.postMessage({ energy: this.energy / this.count, peak: this.peak });
+      this.pcm[this.count] = sample;
+      if (++this.count === this.pcm.length) {
+        this.port.postMessage({ energy: this.energy / this.count, peak: this.peak, pcm: this.pcm });
         this.count = this.energy = this.peak = 0;
       }
     }

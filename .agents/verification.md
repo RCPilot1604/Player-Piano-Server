@@ -74,6 +74,14 @@ On branch-auto-calibration, npm --prefix server test passed 17 tests, including 
 
 On 6 December 2026, the merged server branch passed all 17 tests with `npm --prefix server test`, including checks that held free-play keys block calibration and that calibration blocks new free-play presses. With Node 24.22.3, the Angular build passed with the existing bundle-budget warning, all 12 ChromeHeadless tests passed, and `npm --prefix ui start` served the app on a temporary localhost port. The physical piano and microphone were outside this verification.
 
+### Per-key calibration dashboard
+
+On `branch-auto-calibration-fixed`, `npm --prefix server test` passed 23 tests with Node.js 24.13.0. The tests cover a live HTTP and Socket.IO panel, cancellation and replay of an interrupted strike, rejection of an old measurement token, wrong-pitch rejection, individual microphone tests, selected-key recovery, and preservation of unrelated playback lookup tables. A headless Chrome run at 1440 and 390 CSS pixels exercised the 88-key dashboard, saved curve, failed-key selection, pause, resume and microphone verification. It used a simulated piano and synthetic microphone audio delivered through the AudioWorklet.
+
+On the bench, open the calibration dashboard and use the key selector or keyboard to inspect a key's response, strike measurements and playback lookup. Use **Test with mic** on working keys and any known non-sounding keys in the bass, middle and treble. Include a wrong-note trial by sounding a neighboring note into the microphone during a probe of a known non-sounding key. Compare the shown pitch and decisions with the actual instrument, including sustain and room noise. During a sweep, pause in the middle of a strike, confirm the actuator releases, then resume and verify the interrupted strike is retried. Confirm a failed key turns red, then repair it and use the per-key button or select several keys for a bulk retry.
+
+A targeted retry updates the existing playback profile when the microphone and PWM range match and the new curve covers its active loudness range. Completed measurements remain available in the dashboard and export. Use all enabled keys when establishing a new shared loudness range after a setup change. The firmware wire protocol is unchanged. Physical piano and microphone verification remains open.
+
 ## Bench procedure
 
 1. Claim the ESP32 through the firmware coordinator. Keep actuator power disconnected for the USB bench. Run `node server/test/bench-fixtures.js <output-directory>` and upload the three fixtures using a disposable library.

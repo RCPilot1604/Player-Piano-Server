@@ -1,12 +1,21 @@
 const { mkdir, readFile, writeFile, rename, unlink } = require('node:fs/promises');
 const { dirname } = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const FIRST_NOTE = 21;
 const KEY_COUNT = 88;
 const KNOTS = 9;
 const VERSION = 1;
 const PROBE_INTERVAL_MS = 800;
+const PAUSED_TIMEOUT_MS = 30 * 60 * 1000;
+const samePwm = (left, right) => left?.[0] === right[0] && left?.[1] === right[1];
+const usableCurve = curve => curve.length >= 3 && curve.at(-1).db - curve[0].db >= 3;
+const coversRange = (curve, [low, high]) => curve[0].db <= low && curve.at(-1).db >= high;
+const profileKey = (key, [low, high]) => ({
+  ...key,
+  knots: Array.from({ length: KNOTS }, (_, index) => inverse(key.curve, low + (high - low) * index / (KNOTS - 1))),
+});
 const isVelocity = value => Number.isInteger(value) && value >= 0 && value <= 127;
 const isNote = note => Number.isInteger(note) && note >= FIRST_NOTE && note < FIRST_NOTE + KEY_COUNT;
 
@@ -71,7 +80,7 @@ function phaseModel(samples) {
 }
 
 function normalizedProfile(keys, pwm, microphone) {
-  const unusable = keys.filter(({ curve }) => curve.length < 3 || curve.at(-1).db - curve[0].db < 3);
+  const unusable = keys.filter(({ curve }) => !usableCurve(curve));
   if (unusable.length) {
     throw new Error('No repeatable loudness range for MIDI notes ' + unusable.map(key => key.note).join(', '));
   }
@@ -80,10 +89,7 @@ function normalizedProfile(keys, pwm, microphone) {
   if (high - low < 3) throw new Error('The measured keys share less than 3 dB of usable dynamic range');
   return {
     metric: 'k-weighted-100ms-dbfs-v1', measuredAt: new Date().toISOString(), microphone, pwm,
-    rangeDb: [low, high], keys: Object.fromEntries(keys.map(key => [key.note, {
-      ...key, knots: Array.from({ length: KNOTS }, (_, index) =>
-        inverse(key.curve, low + (high - low) * index / (KNOTS - 1))),
-    }])),
+    rangeDb: [low, high], keys: Object.fromEntries(keys.map(key => [key.note, profileKey(key, [low, high])])),
   };
 }
 
@@ -105,7 +111,11 @@ class AcousticCalibration {
       if (state.version !== VERSION || !state.limits || typeof state.limits !== 'object') {
         throw new Error('Unsupported acoustic calibration file');
       }
-      this.state = state;
+      const legacyAttempts = Object.fromEntries((state.lastRun?.keys ?? []).map(key => [key.note, {
+        ...key, outcome: usableCurve(key.curve) ? 'measured' : 'failed', reason: state.lastRun.error,
+        microphone: state.lastRun.microphone, pwm: state.lastRun.pwm,
+      }]));
+      this.state = { ...state, attempts: { ...legacyAttempts, ...state.attempts } };
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
@@ -159,18 +169,38 @@ class AcousticCalibration {
 
   disconnect(socket) {
     if (socket !== this.playback.device) return;
+    this.enabled = null;
     this.cancel();
   }
 
-  cancel() {
+  cancelRequest(reason) {
     if (this.pending) {
       const { socket, id, timeout, reject } = this.pending;
       this.pending = null;
       clearTimeout(timeout);
       socket.emit('pianoCalibrationCancel', { v: VERSION, id });
-      reject(new Error('Calibration cancelled'));
+      reject(new Error(reason));
     }
+  }
+
+  cancel() {
+    this.cancelRequest('Calibration cancelled');
     this.clearRun();
+  }
+
+  control({ id, paused }) {
+    const run = this.getRun(id);
+    if (typeof paused !== 'boolean') throw new Error('Choose pause or resume');
+    if (paused && !run.paused) {
+      run.paused = true;
+      run.shot = null;
+      this.cancelRequest('Calibration paused');
+    } else if (!paused && run.paused) {
+      if (run.measuring) throw new Error('Wait for the interrupted strike to finish');
+      run.paused = false;
+    }
+    this.renew(run);
+    return { paused: run.paused, retryAfterMs: Math.max(0, Math.ceil(this.nextProbeAt - performance.now())) };
   }
 
   clearRun() {
@@ -180,21 +210,47 @@ class AcousticCalibration {
 
   renew(run) {
     clearTimeout(run.timeout);
-    run.timeout = setTimeout(() => this.cancel(), 30000);
+    run.timeout = setTimeout(() => this.cancel(), run.paused ? PAUSED_TIMEOUT_MS : 30000);
     run.timeout.unref();
+  }
+
+  async dashboard() {
+    const connected = this.capable();
+    const device = connected && !this.run && !this.pending
+      ? await this.request('pianoCalibrationInfo').catch(() => null) : null;
+    if (device && /^[01]{88}$/.test(device.enabled)) this.enabled = device.enabled;
+    return {
+      connected, powered: device?.powered ?? null, busy: Boolean(this.run),
+      rangeDb: this.state.profile?.rangeDb ?? null,
+      keys: Array.from({ length: KEY_COUNT }, (_, index) => {
+        const note = index + FIRST_NOTE;
+        const key = this.keyStatus(note);
+        return { note, enabled: connected && this.enabled ? this.enabled[index] === '1' : null,
+          status: key.status, active: key.calibrated };
+      }),
+    };
+  }
+
+  keyStatus(note) {
+    const { profile, profileStale, staleKeys, limits, attempts, bounceback } = this.state;
+    const fit = profile?.keys[note] ?? null;
+    const stale = Boolean(fit && (profileStale || staleKeys?.[note]));
+    const calibrated = Boolean(fit && !stale);
+    const attempt = attempts?.[note] ?? null;
+    const status = attempt?.outcome === 'failed' ? 'failed' : stale ? 'stale' :
+      attempt?.outcome === 'measured' ? 'measured' : calibrated ? 'calibrated' : 'untested';
+    return {
+      limits: limits[note] ?? null, calibrated, stale, fit, attempt, status,
+      bounceback: bounceback?.[note] ?? null, rangeDb: profile?.rangeDb ?? null,
+      profileInfo: fit ? { measuredAt: fit.measuredAt ?? profile.measuredAt, microphone: profile.microphone, pwm: profile.pwm } : null,
+    };
   }
 
   async status(note) {
     if (!isNote(note)) throw new Error('Choose a MIDI note from 21 to 108');
     const device = this.capable() && !this.run && !this.pending
-      ? await this.request('pianoCalibrationInfo', { note }) : null;
-    return {
-      device, busy: Boolean(this.run), limits: this.state.limits[note] ?? null,
-      calibrated: Boolean(!this.state.profileStale && this.state.profile?.keys[note]),
-      stale: Boolean(this.state.profileStale && this.state.profile?.keys[note]),
-      bounceback: this.state.bounceback?.[note] ?? null,
-      rangeDb: this.state.profile?.rangeDb ?? null,
-    };
+      ? await this.request('pianoCalibrationInfo', { note }).catch(() => null) : null;
+    return { device, busy: Boolean(this.run), ...this.keyStatus(note) };
   }
 
   async limits({ note, min, max }) {
@@ -206,8 +262,10 @@ class AcousticCalibration {
     if (min === null) delete limits[note];
     else limits[note] = [min, max];
     if (JSON.stringify(limits[note]) === JSON.stringify(this.state.limits[note])) return;
-    // Preserve the measured profile for inspection. Bypass it if its shared range no longer applies.
-    await this.save({ ...this.state, limits, profileStale: true });
+    // Keep the old curve available for inspection until this key is recalibrated.
+    const staleKeys = { ...this.state.staleKeys };
+    if (this.state.profile?.keys[note]) staleKeys[note] = true;
+    await this.save({ ...this.state, limits, staleKeys });
   }
 
   wireProfile() {
@@ -218,7 +276,7 @@ class AcousticCalibration {
     if (profile) [packet[0], packet[1]] = profile.pwm;
     for (let note = FIRST_NOTE; note < FIRST_NOTE + KEY_COUNT; note++) {
       const offset = 2 + (note - FIRST_NOTE) * (2 + KNOTS);
-      const fit = profile?.keys[note];
+      const fit = this.state.staleKeys?.[note] ? null : profile?.keys[note];
       if (limits[note]) [packet[offset], packet[offset + 1]] = limits[note];
       if (fit) {
         packet.set(fit.knots, offset + 2);
@@ -227,27 +285,38 @@ class AcousticCalibration {
     return packet.toString('hex');
   }
 
-  async begin({ microphone, characterize, mode, selectedNote, velocity }) {
+  async begin({ microphone, characterize, mode = 'loudness', selectedNote, notes, velocity }) {
     if (this.playback.freePlayKeys?.size) throw new Error('Release free-play keys before calibration');
     if (this.playback.session || this.run || this.pending || this.saving) {
       throw new Error('Pause playback and wait for other calibration requests to finish');
     }
+    if (!['loudness', 'bounceback', 'test'].includes(mode)) throw new Error('Unknown calibration mode');
     const bounce = mode === 'bounceback';
-    if (bounce && (!isVelocity(velocity) || (selectedNote !== null && !isNote(selectedNote)))) {
-      throw new Error('Choose a MIDI note and bounceback test velocity');
+    const test = mode === 'test';
+    if ((bounce || test) && !isVelocity(velocity)) throw new Error('Choose a valid test velocity');
+    if (notes === undefined && (test || (bounce && selectedNote !== null))) notes = [selectedNote];
+    if (notes !== undefined && (!Array.isArray(notes) || !notes.length || notes.length > KEY_COUNT ||
+        !notes.every(isNote) || (test && notes.length !== 1))) {
+      throw new Error('Choose valid MIDI notes from 21 to 108');
     }
-    const run = { id: randomUUID(), keys: [], todo: [], bounce, velocity, microphone: String(microphone ?? '').slice(0, 160),
+    const run = { id: randomUUID(), keys: [], todo: [], bounce, test, velocity,
+      targeted: notes !== undefined, paused: false, sequence: 0, microphone: String(microphone ?? '').slice(0, 160),
       characterize: characterize === true };
     this.run = run;
     try {
       const device = await this.request('pianoCalibrationInfo');
+      if (this.run !== run) throw new Error('Calibration cancelled');
       if (!device.powered) throw new Error('Enable actuator power, pause playback and return the LCD to playback mode');
       if (!/^[01]{88}$/.test(device.enabled)) throw new Error('Invalid enabled-key map from the piano');
-      run.notes = [...device.enabled].flatMap((enabled, index) => enabled === '1' ? [index + FIRST_NOTE] : []);
+      this.enabled = device.enabled;
+      const enabled = [...device.enabled].flatMap((bit, index) => bit === '1' ? [index + FIRST_NOTE] : []);
+      const requested = new Set(notes);
+      if (run.targeted && [...requested].some(note => !enabled.includes(note))) {
+        throw new Error('Every selected key must have an enabled actuator');
+      }
+      run.notes = run.targeted ? enabled.filter(note => requested.has(note)) : enabled;
       if (!run.notes.length) throw new Error('No keys are enabled on the piano');
       if (bounce) {
-        if (selectedNote !== null) run.notes = run.notes.filter(note => note === selectedNote);
-        if (!run.notes.length) throw new Error('The selected key has no enabled actuator');
         run.minimumBounceMs = device.minimumBounceMs;
         if (!Number.isInteger(run.minimumBounceMs) || run.minimumBounceMs < 3 || run.minimumBounceMs > 250) {
           throw new Error('The device did not report a valid bounceback cycle');
@@ -269,36 +338,56 @@ class AcousticCalibration {
 
   async next({ id }) {
     const run = this.getRun(id);
-    if (run.bounce) return this.nextBounce(run);
-    if (run.measuring || run.shot) throw new Error('Submit the current measurement before requesting another');
+    if (run.paused) return { paused: true };
+    if (run.measuring || run.shot || run.recording) throw new Error('Finish the current measurement first');
+    const retryAfterMs = Math.ceil(this.nextProbeAt - performance.now());
+    if (retryAfterMs > 0) return { retryAfterMs };
     run.measuring = true;
     this.renew(run);
     try {
-      if (!run.key) {
-        const note = run.notes[run.keys.length];
-        const info = await this.request('pianoCalibrationInfo', { note });
-        const bounds = this.state.limits[note] ?? [info.minVelocity, info.maxVelocity];
-        if (!bounds.every(isVelocity) || bounds[1] < bounds[0] + 2) {
-          throw new Error('MIDI note ' + note + ' needs a calibration range spanning at least three velocities');
+      const note = run.notes[run.keys.length];
+      let shot;
+      if (run.bounce) {
+        run.key ??= { note, intervalMs: 0, trials: [], fastestPassMs: null, firstFailureMs: null };
+        const requestedMs = run.key.intervalMs;
+        const reply = await this.strike(note, run.velocity, 0, requestedMs);
+        shot = { requestedMs, actualMs: reply.intervalMs, phases: reply.phases };
+        this.checkPwm(run, reply);
+      } else {
+        if (!run.test && !run.key) {
+          const info = await this.request('pianoCalibrationInfo', { note });
+          if (this.run !== run) throw new Error('Calibration cancelled');
+          if (run.paused) return { paused: true };
+          const bounds = this.state.limits[note] ?? [info.minVelocity, info.maxVelocity];
+          run.key = { note, bounds, samples: [] };
+          if (!bounds.every(isVelocity) || bounds[1] < bounds[0] + 2) {
+            return await this.completeKey(run, [], 'Velocity limits must span at least three settings');
+          }
+          run.todo = [...new Set(Array.from({ length: 7 }, (_, index) =>
+            Math.round(bounds[0] + (bounds[1] - bounds[0]) * index / 6)))].flatMap(velocity =>
+            [{ velocity, variant: 0 }, { velocity, variant: 0 }]);
         }
-        run.key = { note, bounds, samples: [] };
-        run.todo = [...new Set(Array.from({ length: 7 }, (_, index) =>
-          Math.round(bounds[0] + (bounds[1] - bounds[0]) * index / 6)))].flatMap(velocity =>
-          [{ velocity, variant: 0 }, { velocity, variant: 0 }]);
+        const command = run.test ? { velocity: run.velocity, variant: 0 } : run.todo[0];
+        const reply = await this.strike(note, command.velocity, command.variant);
+        this.checkPwm(run, reply);
+        shot = { ...command, phases: reply.phases };
       }
-      const shot = run.todo.shift();
-      const phases = await this.strike(run.key.note, shot.velocity, shot.variant);
       if (this.run !== run) throw new Error('Calibration cancelled');
-      if (phases.minPwm !== run.pwm[0] || phases.maxPwm !== run.pwm[1]) {
-        throw new Error('The piano PWM settings changed during calibration');
-      }
-      run.shot = { ...shot, phases: phases.phases };
-      return { note: run.key.note, index: run.keys.length + 1, total: run.notes.length, ...run.shot };
+      if (run.paused) return { paused: true };
+      run.shot = { ...shot, token: ++run.sequence };
+      return { note, index: run.keys.length + 1, total: run.notes.length, ...run.shot };
     } catch (error) {
+      if (this.run === run && run.paused) return { paused: true };
       if (this.run === run) this.cancel();
       throw error;
     } finally {
       run.measuring = false;
+    }
+  }
+
+  checkPwm(run, reply) {
+    if (!samePwm(run.pwm, [reply.minPwm, reply.maxPwm])) {
+      throw new Error('The piano PWM settings changed during calibration');
     }
   }
 
@@ -314,20 +403,38 @@ class AcousticCalibration {
       : this.request('pianoCalibrationBounce', { note, velocity, intervalMs });
   }
 
-  audition({ note, velocity }) {
+  async audition({ note, velocity }) {
+    const retryAfterMs = Math.ceil(this.nextProbeAt - performance.now());
+    if (!this.run && retryAfterMs > 0) await delay(retryAfterMs);
     if (this.run) throw new Error('Finish the calibration run before playing a test note');
     return this.strike(note, velocity);
   }
 
-  async record({ id, db, rejection, heard }) {
+  async record({ id, token, db, rejection, heard, pitchHz }) {
     const run = this.getRun(id);
-    if (run.bounce) return this.recordBounce(run, heard);
-    if (!run.shot || !(db === null || (Number.isFinite(db) && db >= -120 && db <= 10))) {
+    if (run.paused) return { paused: true };
+    if (!run.shot || run.shot.token !== token) throw new Error('This measurement is no longer current');
+    if (run.bounce) return this.recordBounce(run, heard, pitchHz, rejection);
+    if (!(db === null || (Number.isFinite(db) && db >= -120 && db <= 10)) ||
+        !(pitchHz == null || (Number.isFinite(pitchHz) && pitchHz >= 20 && pitchHz <= 5000))) {
       throw new Error('Invalid acoustic measurement');
     }
-    const key = run.key;
-    key.samples.push({ ...run.shot, db, ...(db === null ? { rejection: String(rejection ?? '').slice(0, 100) } : {}) });
+    const note = run.notes[run.keys.length];
+    const expectedHz = 440 * 2 ** ((note - 69) / 12);
+    if (db !== null && (pitchHz == null || Math.abs(1200 * Math.log2(pitchHz / expectedHz)) >= 50)) {
+      throw new Error('A verified pitch matching the target key is required for a loudness measurement');
+    }
+    const { token: _, ...shot } = run.shot;
+    const reading = { ...shot, db, ...(pitchHz != null ? { pitchHz } : {}),
+      ...(db === null ? { rejection: String(rejection ?? '').slice(0, 120) } : {}) };
     run.shot = null;
+    if (run.test) {
+      this.clearRun();
+      return { done: true, testResult: { note: run.notes[0], ...reading } };
+    }
+    const key = run.key;
+    key.samples.push(reading);
+    run.todo.shift();
     this.renew(run);
     if (run.todo.length) return { done: false };
 
@@ -356,54 +463,94 @@ class AcousticCalibration {
         [{ velocity, variant: index + 1 }, { velocity, variant: index + 1 }]).flat();
       return { done: false };
     }
-    run.keys.push({ ...key, curve, phaseModel: phaseModel(key.samples) });
-    run.key = null;
-    if (run.keys.length < run.notes.length) return { done: false };
+    const accepted = key.samples.filter(sample => sample.db !== null).length;
+    const reason = usableCurve(curve) ? null : accepted === 0
+      ? (key.samples.find(sample => sample.rejection)?.rejection ?? 'No verified strikes')
+      : 'Fewer than three repeatable points or less than 3 dB of dynamic range';
+    return this.completeKey(run, curve, reason);
+  }
 
+  async completeKey(run, curve, reason) {
+    const key = { ...run.key, curve, phaseModel: phaseModel(run.key.samples), microphone: run.microphone,
+      pwm: run.pwm, measuredAt: new Date().toISOString(), outcome: reason ? 'failed' : 'measured', reason };
+    run.keys.push(key);
+    run.key = null;
+    const attempts = { ...this.state.attempts, [key.note]: key };
+    const done = run.keys.length === run.notes.length;
+    run.recording = true;
+    try {
+      if (!done) {
+        await this.save({ ...this.state, attempts });
+        return { done, keyResult: key };
+      }
+      return await this.finishLoudness(run, attempts, key);
+    } catch (error) {
+      if (this.run === run) this.clearRun();
+      throw error;
+    } finally {
+      run.recording = false;
+    }
+  }
+
+  async finishLoudness(run, attempts, key) {
+    const next = { ...this.state, attempts };
+    const existing = !next.profileStale && next.profile;
+    const usable = run.keys.filter(entry => entry.outcome === 'measured');
     let profile;
     let error;
-    try {
-      profile = normalizedProfile(run.keys, run.pwm, run.microphone);
-    } catch (failure) {
-      error = failure.message;
+    let applied = [];
+    if (usable.length && run.targeted && existing) {
+      if (!samePwm(existing.pwm, run.pwm) || existing.microphone !== run.microphone) {
+        error = 'Measurements saved. Use the original microphone and PWM settings or run all enabled keys.';
+      } else {
+        const keys = { ...existing.keys };
+        for (const entry of usable) {
+          if (!coversRange(entry.curve, existing.rangeDb)) {
+            attempts[entry.note] = { ...entry, outcome: 'failed', reason: 'Curve does not cover the active loudness range' };
+            continue;
+          }
+          keys[entry.note] = profileKey(entry, existing.rangeDb);
+          applied.push(entry.note);
+        }
+        if (applied.length) profile = { ...existing, keys };
+      }
+    } else if (usable.length) {
+      try {
+        profile = normalizedProfile(usable, run.pwm, run.microphone);
+        applied = usable.map(entry => entry.note);
+      } catch (failure) {
+        error = failure.message;
+      }
     }
-    const lastRun = error ? { microphone: run.microphone, pwm: run.pwm, keys: run.keys, error } : null;
+    if (profile) {
+      next.profile = profile;
+      next.profileStale = false;
+      next.staleKeys = run.targeted && existing ? { ...next.staleKeys } : {};
+      for (const note of applied) {
+        attempts[note] = { ...attempts[note], outcome: 'calibrated' };
+        delete next.staleKeys[note];
+      }
+    }
+    if (error) {
+      for (const entry of usable) attempts[entry.note] = { ...entry, reason: error };
+    }
+    const failed = run.keys.filter(entry => attempts[entry.note].outcome === 'failed').map(entry => entry.note);
+    next.lastRun = { microphone: run.microphone, pwm: run.pwm, notes: run.notes, failed, applied, error };
     try {
-      await this.save(profile ? { ...this.state, profile, profileStale: false, lastRun } : { ...this.state, lastRun });
+      await this.save(next);
     } finally {
       if (this.run === run) this.clearRun();
     }
-    return { done: true, error, rangeDb: profile?.rangeDb };
-  }
-  async nextBounce(run) {
-    if (run.measuring || run.shot) throw new Error('Submit the current bounceback result first');
-    run.measuring = true;
-    this.renew(run);
-    try {
-      if (!run.key) {
-        run.key = { note: run.notes[run.keys.length], intervalMs: 0, trials: [], fastestPassMs: null,
-          firstFailureMs: null };
-      }
-      const key = run.key;
-      const reply = await this.strike(key.note, run.velocity, 0, key.intervalMs);
-      if (this.run !== run) throw new Error('Calibration cancelled');
-      if (reply.minPwm !== run.pwm[0] || reply.maxPwm !== run.pwm[1]) {
-        throw new Error('The piano PWM settings changed during calibration');
-      }
-      run.shot = { requestedMs: key.intervalMs, actualMs: reply.intervalMs, phases: reply.phases };
-      return { note: key.note, index: run.keys.length + 1, total: run.notes.length, ...run.shot };
-    } catch (error) {
-      if (this.run === run) this.cancel();
-      throw error;
-    } finally {
-      run.measuring = false;
-    }
+    return { done: true, keyResult: attempts[key.note], failed, applied, error, rangeDb: next.profile?.rangeDb };
   }
 
-  async recordBounce(run, heard) {
+  async recordBounce(run, heard, pitchHz, rejection) {
     if (!run.shot || ![true, false, null].includes(heard)) throw new Error('Invalid bounceback measurement');
     const key = run.key;
-    key.trials.push({ ...run.shot, heard });
+    const { token: _, ...shot } = run.shot;
+    key.trials.push({ ...shot, heard,
+      ...(Number.isFinite(pitchHz) ? { pitchHz } : {}),
+      ...(heard === null && rejection ? { rejection: String(rejection).slice(0, 120) } : {}) });
     run.shot = null;
     this.renew(run);
     const trials = key.trials.filter(trial => trial.requestedMs === key.intervalMs);

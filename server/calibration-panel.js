@@ -1,3 +1,5 @@
+import { noteFrequency, verifyPitch } from '/calibration/pitch.js';
+
 const element = id => document.getElementById(id);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const note = element('note');
@@ -6,18 +8,51 @@ const minimum = element('minimum');
 const maximum = element('maximum');
 const progress = element('progress');
 const setStatus = message => { element('status').textContent = message; };
-let run = null;
-let cancelled = false;
-let busy = false;
-let infoRequest = 0;
 const names = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+const noteName = midi => names[midi % 12] + (Math.floor(midi / 12) - 1);
+const statuses = { calibrated: 'Calibrated', failed: 'Failed', stale: 'Needs recalibration',
+  measured: 'Measured', untested: 'Untested' };
+const phases = ['Startup', 'Velocity', 'Hold'];
+const fmtDb = value => value.toFixed(1) + ' dBFS';
+const buttons = new Map();
+const selected = new Set();
+let dashboard = { keys: [], busy: false };
+let current;
+let plot;
+let detailRequest = 0;
+let detailQueue = Promise.resolve();
+let loadingDetail = false;
+let refreshing = false;
+let auditioning = false;
+
+let white = 0;
 for (let midi = 21; midi <= 108; midi++) {
-  note.add(new Option(names[midi % 12] + (Math.floor(midi / 12) - 1) + ' · ' + midi, midi));
+  const name = noteName(midi);
+  const sharp = name.includes('♯');
+  const key = document.createElement('button');
+  key.type = 'button';
+  key.className = 'key ' + (sharp ? 'black' : 'white');
+  const width = sharp ? .63 : 1;
+  key.style.left = (white - (sharp ? width / 2 : 0)) / 52 * 100 + '%';
+  key.style.width = width / 52 * 100 + '%';
+  if (midi === 21 || midi % 12 === 0) key.textContent = name;
+  if (!sharp) white++;
+  key.addEventListener('click', () => chooseKey(midi));
+  key.addEventListener('keydown', event => {
+    const target = { ArrowLeft: midi - 1, ArrowRight: midi + 1, Home: 21, End: 108 }[event.key];
+    if (!buttons.has(target)) return;
+    event.preventDefault();
+    chooseKey(target, true);
+    buttons.get(target).focus({ preventScroll: true });
+  });
+  element('keyboard').append(key);
+  buttons.set(midi, key);
+  note.add(new Option(name + ' · ' + midi, midi));
 }
 note.value = '60';
 
 async function api(path, body) {
-  const response = await fetch('/api/calibration/' + path, body === undefined ? {} : {
+  const response = await fetch('/api/calibration/' + path, body === undefined ? { cache: 'no-store' } : {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   const data = await response.json();
@@ -25,34 +60,297 @@ async function api(path, body) {
   return data;
 }
 
-function setBusy(value) {
-  busy = value;
-  for (const id of ['note', 'minimum', 'maximum', 'save', 'reset', 'audition', 'test-velocity',
-    'list-inputs', 'microphone', 'characterize', 'start', 'bounce-start', 'bounce-all']) element(id).disabled = value;
-  element('stop').disabled = !value;
+function renderKeyboard() {
+  const data = new Map(dashboard.keys.map(key => [key.note, key]));
+  const focusNote = Number(note.value);
+  for (const [midi, button] of buttons) {
+    const key = data.get(midi);
+    const status = key?.status ?? 'untested';
+    const label = noteName(midi) + ', MIDI ' + midi + ', ' + statuses[status] +
+      (key?.enabled === false ? ', actuator disabled' : '');
+    button.dataset.status = status;
+    button.dataset.disabled = String(key?.enabled === false);
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-current', String(midi === focusNote));
+    button.setAttribute('aria-pressed', String(selected.has(midi)));
+    button.title = label;
+    button.tabIndex = midi === focusNote ? 0 : -1;
+  }
+  const enabled = dashboard.keys.filter(key => key.enabled === true).length;
+  const failed = dashboard.keys.filter(key => key.status === 'failed').length;
+  const applied = dashboard.keys.filter(key => key.status === 'calibrated').length;
+  element('counts').textContent = '88 keys · ' + applied + ' calibrated · ' + failed + ' failed' +
+    (dashboard.keys.some(key => key.enabled !== null) ? ' · ' + enabled + ' enabled' : '');
+  element('connection').textContent = dashboard.connected ?
+    (dashboard.powered === true ? 'Piano ready' : dashboard.powered === false ? 'Piano unavailable for strikes' : 'Piano connected') :
+    'Calibration device offline';
+  element('connection').dataset.status = dashboard.powered === true ? 'calibrated' : 'untested';
+  syncControls();
+}
+
+function syncControls() {
+  const active = Boolean(current);
+  const key = dashboard.keys.find(key => key.note === Number(note.value));
+  const runningElsewhere = dashboard.busy && !active;
+  const canEdit = !active && !runningElsewhere && !auditioning;
+  const canStart = canEdit && !refreshing && !loadingDetail && dashboard.connected && dashboard.powered !== false;
+  const canUseKey = canStart && key?.enabled !== false;
+  for (const id of ['minimum', 'maximum', 'save', 'reset', 'test-velocity', 'list-inputs',
+    'microphone', 'characterize', 'bounce-all']) element(id).disabled = !canEdit;
+  element('refresh-device').disabled = active || auditioning || refreshing || loadingDetail;
+  element('start').disabled = !canStart;
+  element('key-start').disabled = !canUseKey;
+  element('audition').disabled = !canUseKey;
+  element('play-strike').disabled = !canUseKey;
+  element('bounce-start').disabled = !(element('bounce-all').checked ? canStart : canUseKey);
+  element('select-key').checked = selected.has(Number(note.value));
+  element('select-key').disabled = active || key?.enabled === false;
+  element('selection-count').textContent = selected.size + ' selected';
+  element('select-failed').disabled = active || !dashboard.keys.some(key =>
+    key.status === 'failed' && key.enabled !== false && !selected.has(key.note));
+  element('clear-selection').disabled = active || !selected.size;
+  element('selected-start').disabled = !canStart || !selected.size;
+  element('pause').disabled = !current?.id || current.changing || current.stopped;
+  element('pause').textContent = current?.hold ? 'Resume' : 'Pause';
+  element('stop').disabled = !active || current.stopped;
+}
+
+function chooseKey(midi, scroll = false, loadDetail = true) {
+  note.value = midi;
+  const name = noteName(midi);
+  element('key-title').textContent = name;
+  element('key-subtitle').textContent = 'MIDI ' + midi + ' · ' + noteFrequency(midi).toFixed(1) + ' Hz';
+  element('key-start').textContent = 'Calibrate ' + name;
+  element('audition').textContent = 'Test ' + name + ' with mic';
+  if (scroll) {
+    const box = element('keyboard-scroll');
+    box.scrollLeft = buttons.get(midi).offsetLeft - box.clientWidth / 2;
+  }
+  renderKeyboard();
+  if (loadDetail) refreshDetail();
 }
 
 async function refresh() {
-  const request = ++infoRequest;
-  const selected = Number(note.value);
+  refreshing = true;
+  syncControls();
   try {
-    const state = await api('status/' + selected);
-    if (request !== infoRequest) return;
-    const [low, high] = state.limits ?? (state.device ?
-      [state.device.minVelocity, state.device.maxVelocity] : ['', '']);
-    minimum.value = low;
-    maximum.value = high;
-    const details = [];
-    if (!state.device) details.push('Piano calibration status unavailable.');
-    else if (state.device.enabled[selected - 21] !== '1') details.push('This key has no enabled actuator.');
-    else if (!state.device.powered) details.push('Piano is busy or actuator power is off.');
-    if (state.stale) details.push('Run a new sweep to apply acoustic scaling.');
-    if (state.bounceback) details.push(bounceSummary(state.bounceback));
-    if (state.calibrated) details.push('This key has a stored acoustic curve.');
-    if (state.rangeDb) details.push('Measured common range ' + state.rangeDb.map(db => db.toFixed(1)).join(' to ') + ' dB.');
-    element('note-status').textContent = details.join(' ');
-  } catch (error) {
-    if (request === infoRequest) setStatus(error.message);
+    dashboard = await api('dashboard');
+    for (const key of dashboard.keys) if (key.enabled === false) selected.delete(key.note);
+    renderKeyboard();
+    await refreshDetail();
+  } finally {
+    refreshing = false;
+    syncControls();
+  }
+}
+
+function refreshDetail() {
+  const request = ++detailRequest;
+  const midi = Number(note.value);
+  loadingDetail = true;
+  syncControls();
+  renderDetail(null);
+  detailQueue = detailQueue.then(async () => {
+    if (request !== detailRequest) return;
+    try {
+      const detail = await api('status/' + midi);
+      if (request === detailRequest) renderDetail(detail);
+    } catch (error) {
+      if (request === detailRequest) setStatus(error.message);
+    } finally {
+      if (request === detailRequest) {
+        loadingDetail = false;
+        syncControls();
+      }
+    }
+  });
+  return detailQueue;
+}
+
+function addValue(label, value) {
+  const entry = document.createElement('div');
+  const term = document.createElement('dt');
+  const definition = document.createElement('dd');
+  term.textContent = label;
+  definition.textContent = value;
+  entry.append(term, definition);
+  element('key-values').append(entry);
+}
+
+function addTable(title, columns, rows) {
+  if (!rows.length) return;
+  const table = document.createElement('table');
+  table.createCaption().textContent = title;
+  const header = table.createTHead().insertRow();
+  for (const name of columns) {
+    const cell = document.createElement('th');
+    cell.scope = 'col';
+    cell.textContent = name;
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const entry = body.insertRow();
+    for (const value of row) entry.insertCell().textContent = value;
+  }
+  element('measurements').append(table);
+}
+
+function renderDetail(detail) {
+  const entry = dashboard.keys.find(key => key.note === Number(note.value));
+  const status = detail?.status ?? entry?.status ?? 'untested';
+  const badge = element('key-status');
+  badge.dataset.status = status;
+  badge.textContent = statuses[status];
+  const latest = detail?.attempt;
+  const fit = detail?.fit;
+  const shown = latest ?? fit;
+  const samples = shown?.samples ?? [];
+  const compared = latest && latest.outcome !== 'calibrated' && fit;
+  const activeLabel = detail?.calibrated ? 'Active fit' : 'Previous fit';
+  plot = { curve: shown?.curve ?? [], comparison: compared ? fit.curve : [],
+    samples: samples.filter(sample => sample.variant === 0 && sample.db !== null),
+    missing: samples.filter(sample => sample.variant === 0 && sample.db === null) };
+  element('curve-source').textContent = shown ? latest && latest.outcome !== 'calibrated'
+    ? 'Latest attempt' : activeLabel : '';
+  const legend = element('plot-legend');
+  legend.replaceChildren();
+  for (const [data, label, status] of [[plot.samples, 'Measured strike', 'untested'],
+    [plot.curve, 'Fitted curve', 'measured'], [plot.comparison, activeLabel, 'calibrated'],
+    [plot.missing, 'Rejected strike', 'failed']]) {
+    if (!data.length) continue;
+    const item = document.createElement('span');
+    item.dataset.status = status;
+    item.textContent = label;
+    legend.append(item);
+  }
+  legend.hidden = !legend.childElementCount;
+  element('curve').hidden = legend.hidden;
+  element('plot-empty').hidden = !legend.hidden;
+  drawPlot();
+  const [low, high] = detail?.limits ?? (detail?.device ?
+    [detail.device.minVelocity, detail.device.maxVelocity] : ['', '']);
+  minimum.value = low;
+  maximum.value = high;
+  element('key-values').replaceChildren();
+  addValue('Velocity limits', low === '' ? (shown?.bounds?.join('–') ?? 'Piano defaults') : low + '–' + high);
+  if (shown) {
+    addValue('Verified strikes', samples.filter(sample => sample.db !== null).length + ' / ' + samples.length);
+    if (shown.curve?.length) addValue('Measured response', fmtDb(shown.curve[0].db) + ' to ' + fmtDb(shown.curve.at(-1).db));
+    const date = latest?.measuredAt ?? detail.profileInfo?.measuredAt;
+    if (date) addValue('Measured', new Date(date).toLocaleString());
+    const mic = latest?.microphone ?? detail.profileInfo?.microphone;
+    if (mic) addValue('Microphone', mic);
+  }
+  if (fit && detail.rangeDb) addValue(detail.calibrated ? 'Active loudness range' : 'Previous loudness range',
+    detail.rangeDb.map(fmtDb).join(' to '));
+  const message = element('note-status');
+  message.dataset.status = status;
+  message.textContent = [
+    latest?.reason,
+    status === 'failed' && detail?.calibrated ? 'Playback still uses the last successful fit.' : '',
+    entry?.enabled === false ? 'This key has no enabled actuator.' : '',
+    detail?.bounceback ? bounceSummary(detail.bounceback) : '',
+  ].filter(Boolean).join(' ');
+  message.hidden = !message.textContent;
+  const tables = element('measurements');
+  tables.replaceChildren();
+  addTable('Fitted response', ['Velocity', 'Loudness'], plot.curve.map(point => [point.velocity, fmtDb(point.db)]));
+  const [rangeLow, rangeHigh] = detail?.rangeDb ?? [];
+  if (fit?.knots?.length > 1) addTable(activeLabel + ' playback lookup', ['Target loudness', 'Velocity'],
+    fit.knots.map((velocity, index) => [fmtDb(rangeLow + (rangeHigh - rangeLow) * index / (fit.knots.length - 1)), velocity]));
+  const phase = shown?.phaseModel;
+  if (phase) addTable('Phase sensitivity at velocity ' + phase.velocity, ['Phase', 'Input', 'Change', 'dB per unit'],
+    phase.terms.map(term => [phases[term.phase], term.input === 'pwm' ? 'PWM' : 'Duration (ms)', term.delta, term.dbPerUnit.toFixed(3)]));
+  addTable('Strike measurements', ['Velocity', 'Phase test', 'Result', 'Pitch', 'PWM / duration'],
+    samples.map(sample => [sample.velocity, sample.variant ?
+      phases[Math.floor((sample.variant - 1) / 2)] + (sample.variant % 2 ? ' PWM' : ' duration') : 'Standard',
+      sample.db === null ? sample.rejection : fmtDb(sample.db),
+      sample.pitchHz == null ? '—' : sample.pitchHz.toFixed(1) + ' Hz',
+      sample.phases.map(([pwm, duration, elapsed]) => pwm + ' / ' + duration + ' ms (' + elapsed + ' ms observed)').join(' · ')]));
+  addTable('Bounceback trials', ['Requested interval', 'Actual interval', 'Result', 'Pitch'],
+    (detail?.bounceback?.trials ?? []).map(trial => [
+      trial.requestedMs ? trial.requestedMs + ' ms' : 'Reference',
+      trial.actualMs ? trial.actualMs + ' ms' : '—',
+      trial.rejection ?? (trial.heard === null ? 'Inconclusive' : trial.heard ? 'Heard' : 'Missed'),
+      trial.pitchHz == null ? '—' : trial.pitchHz.toFixed(1) + ' Hz',
+    ]));
+  element('measurement-details').hidden = !tables.childElementCount;
+}
+
+function drawPlot() {
+  const canvas = element('curve');
+  if (!plot || canvas.hidden) return;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.scale(ratio, ratio);
+  const margin = { left: 53, top: 23, right: 17, bottom: 46 };
+  const floor = height - margin.bottom;
+  const range = [...plot.samples, ...plot.curve, ...plot.comparison].map(point => point.db);
+  const low = range.length ? Math.floor((Math.min(...range) - 1) / 5) * 5 : -70;
+  const high = range.length ? Math.ceil((Math.max(...range) + 1) / 5) * 5 : -30;
+  const x = velocity => margin.left + velocity / 127 * (width - margin.left - margin.right);
+  const y = db => floor - (db - low) / (high - low) * (floor - margin.top);
+  ctx.font = '11px system-ui';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 1;
+  for (let index = 0; index <= 4; index++) {
+    const value = low + (high - low) * index / 4;
+    ctx.strokeStyle = '#344153';
+    ctx.beginPath();
+    ctx.moveTo(margin.left, y(value));
+    ctx.lineTo(width - margin.right, y(value));
+    ctx.stroke();
+    if (range.length) {
+      ctx.fillStyle = '#a9b5c6';
+      ctx.fillText(value.toFixed(0), margin.left - 7, y(value));
+    }
+  }
+  ctx.fillStyle = '#a9b5c6';
+  ctx.textAlign = 'center';
+  for (const velocity of [0, 32, 64, 96, 127]) ctx.fillText(velocity, x(velocity), floor + 15);
+  ctx.fillText('MIDI velocity', x(64), height - 11);
+  if (range.length) ctx.fillText('dBFS', margin.left - 23, 12);
+
+  ctx.fillStyle = '#a3aec0';
+  for (const point of plot.samples) {
+    ctx.beginPath();
+    ctx.arc(x(point.velocity), y(point.db), 2.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const [curve, color, dashed] of [[plot.comparison, '#63dcad', [5, 4]], [plot.curve, '#8fbfff', []]]) {
+    if (!curve.length) continue;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash(dashed);
+    ctx.beginPath();
+    ctx.moveTo(x(curve[0].velocity), y(curve[0].db));
+    for (const point of curve.slice(1)) ctx.lineTo(x(point.velocity), y(point.db));
+    ctx.stroke();
+    for (const point of curve) {
+      ctx.beginPath();
+      ctx.arc(x(point.velocity), y(point.db), 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#ff8391';
+  for (const point of plot.missing) {
+    const position = x(point.velocity);
+    ctx.beginPath();
+    ctx.moveTo(position - 3, floor - 3);
+    ctx.lineTo(position + 3, floor + 3);
+    ctx.moveTo(position - 3, floor + 3);
+    ctx.lineTo(position + 3, floor - 3);
+    ctx.stroke();
   }
 }
 
@@ -63,21 +361,33 @@ function action(handler) {
   };
 }
 
-note.addEventListener('change', refresh);
+element('refresh-device').addEventListener('click', action(refresh));
+note.addEventListener('change', () => chooseKey(Number(note.value), true));
+element('bounce-all').addEventListener('change', syncControls);
+element('select-key').addEventListener('change', event => {
+  const midi = Number(note.value);
+  if (event.target.checked) selected.add(midi);
+  else selected.delete(midi);
+  renderKeyboard();
+});
+element('select-failed').addEventListener('click', () => {
+  for (const key of dashboard.keys) if (key.status === 'failed' && key.enabled !== false) selected.add(key.note);
+  renderKeyboard();
+});
+element('clear-selection').addEventListener('click', () => {
+  selected.clear();
+  renderKeyboard();
+});
 const save = (min, max) => api('limits', { note: Number(note.value), min, max });
 element('limits-form').addEventListener('submit', action(async () => {
   await save(minimum.valueAsNumber, maximum.valueAsNumber);
-  setStatus('Velocity limits saved. Run a new sweep to use acoustic volume scaling.');
+  setStatus('Velocity limits saved.');
   await refresh();
 }));
 element('reset').addEventListener('click', action(async () => {
   await save(null, null);
   setStatus('This key now uses the piano’s local limits.');
   await refresh();
-}));
-element('audition-form').addEventListener('submit', action(async () => {
-  const reply = await api('audition', { note: Number(note.value), velocity: element('test-velocity').valueAsNumber });
-  setStatus('Test note released. Phase PWM values ' + reply.phases.map(phase => phase[0]).join(', ') + '.');
 }));
 
 async function openMicrophone() {
@@ -89,6 +399,10 @@ async function openMicrophone() {
     channelCount: { ideal: 1 }, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
   } });
   const track = stream.getAudioTracks()[0];
+  if (!track) {
+    stream.getTracks().forEach(input => input.stop());
+    throw new Error('No microphone track was returned.');
+  }
   const settings = track.getSettings();
   if (settings.autoGainControl || settings.echoCancellation || settings.noiseSuppression) {
     track.stop();
@@ -171,102 +485,210 @@ function heardSecond(frames, baselineCount, references, interval) {
   return false;
 }
 
-async function runSweep(mode) {
-  const bounce = mode === 'bounceback';
-  if (busy) return;
-  setBusy(true);
-  cancelled = false;
+function acousticReading(frames, baselineCount, midi) {
+  const loudness = measure(frames, baselineCount);
+  if (loudness.db === null) return loudness;
+  const pitch = verifyPitch(frames, baselineCount, midi);
+  if (pitch.rejection) return { db: null, pitchHz: pitch.pitchHz, rejection: pitch.rejection +
+    (pitch.note ? ' (' + noteName(pitch.note) + ')' : '') };
+  return { ...loudness, pitchHz: pitch.pitchHz };
+}
+
+function showResult(result, session) {
+  if (result.testResult) {
+    const { note, db, pitchHz, rejection, phases } = result.testResult;
+    setStatus(db === null ? noteName(note) + ' test failed. ' + rejection + '.' :
+      noteName(note) + ' verified at ' + pitchHz.toFixed(1) + ' Hz, ' + fmtDb(db) +
+      '. Phase PWM ' + phases.map(phase => phase[0]).join(' / ') + '.');
+  } else if (session.bounce) {
+    const passed = result.outcomes.filter(key => ['bracketed', 'floor-reached'].includes(key.outcome)).length;
+    setStatus(session.total === 1 ? bounceSummary(result.keyResult) :
+      'Bounceback results saved. ' + passed + ' confirmed, ' + (session.total - passed) + ' inconclusive or failed.');
+  } else {
+    const applied = result.applied?.length ?? 0;
+    const failed = result.failed?.length ?? 0;
+    const names = failed ? ' Failed keys ' + result.failed.slice(0, 6).map(noteName).join(', ') +
+      (failed > 6 ? ' and ' + (failed - 6) + ' more.' : '.') : '';
+    setStatus(applied + ' calibrated · ' + failed + ' failed.' + names + (result.error ? ' ' + result.error : ''));
+  }
+}
+
+async function runSweep(mode, notes) {
+  if (current) return;
+  const session = { bounce: mode === 'bounceback', hold: false, stopped: false };
+  current = session;
   progress.value = 0;
+  progress.hidden = false;
+  syncControls();
+  setStatus('Opening microphone…');
   let stream;
   let context;
   try {
     stream = await openMicrophone();
+    if (session.stopped) return;
     const track = stream.getAudioTracks()[0];
     context = new AudioContext({ sampleRate: 48000 });
     await context.audioWorklet.addModule('/calibration/meter.js');
     const meter = new AudioWorkletNode(context, 'loudness-meter', { channelCount: 1 });
     context.createMediaStreamSource(stream).connect(meter).connect(context.destination);
     await context.resume();
-    if (cancelled) return;
+    if (session.stopped) return;
     if (context.sampleRate !== 48000) throw new Error('This browser could not open a 48 kHz audio context.');
-    run = await api('begin', {
-      mode, microphone: track.label, characterize: element('characterize').checked,
-      selectedNote: element('bounce-all').checked ? null : Number(note.value),
+    Object.assign(session, await api('begin', {
+      mode, microphone: track.label, characterize: element('characterize').checked, notes,
       velocity: element('test-velocity').valueAsNumber,
-    });
-    progress.max = run.total;
-    let frames = [];
+    }));
+    progress.max = session.total;
+    syncControls();
+    let frames;
     let referenceNote;
     let references = [];
-    let recording = false;
-    meter.port.onmessage = ({ data }) => { if (recording && frames.length < 400) frames.push(data); };
-    while (!cancelled) {
-      if (track.readyState !== 'live' || track.muted || context.state !== 'running') throw new Error('Microphone input was interrupted.');
-      frames = [];
-      recording = true;
-      await wait(180);
-      if (cancelled) break;
-      const baselineCount = frames.length;
-      const shot = await api('next', { id: run.id });
-      if (bounce && !cancelled) await wait(315);
-      recording = false;
-      if (cancelled) break;
-      progress.value = shot.index - 1;
-      let reading;
-      if (bounce) {
-        if (referenceNote !== shot.note) {
-          referenceNote = shot.note;
-          references = [];
-        }
-        const heard = heardSecond(frames, baselineCount, references, shot.actualMs);
-        reading = { heard };
-        const result = heard === null ? 'inconclusive' : heard ? 'heard' : 'missed';
-        setStatus('Key ' + shot.index + ' of ' + shot.total + ', MIDI ' + shot.note + '. ' +
-          (shot.actualMs ? shot.actualMs + ' ms pair ' : 'Reference strike ') + result + '.');
-      } else {
-        reading = measure(frames, baselineCount);
-        setStatus('Key ' + shot.index + ' of ' + shot.total + ', MIDI ' + shot.note + ', velocity ' +
-          shot.velocity + (shot.variant ? ', phase test ' + shot.variant : '') + '. ' +
-          (reading.db === null ? reading.rejection : reading.db.toFixed(1) + ' dB.'));
+    meter.port.onmessage = ({ data }) => { if (frames && frames.length < 540) frames.push(data); };
+    while (!session.stopped) {
+      if (session.hold) {
+        await new Promise(resolve => { session.wake = resolve; });
+        continue;
       }
-      const result = await api('sample', { id: run.id, ...reading });
+      if (track.readyState !== 'live' || track.muted || context.state !== 'running') {
+        throw new Error('Microphone input was interrupted.');
+      }
+      frames = [];
+      await wait(180);
+      if (session.stopped || session.hold) {
+        frames = null;
+        continue;
+      }
+      const baselineCount = frames.length;
+      const shot = await api('next', { id: session.id });
+      let result = shot;
+      if (shot.token && !session.hold && !session.stopped) {
+        if (session.bounce) await wait(315);
+        if (session.stopped || session.hold) {
+          frames = null;
+          continue;
+        }
+        const capture = frames;
+        frames = null;
+        progress.value = shot.index - 1;
+        let reading;
+        if (session.bounce) {
+          if (referenceNote !== shot.note) {
+            referenceNote = shot.note;
+            references = [];
+          }
+          const pitch = verifyPitch(capture, baselineCount, shot.note);
+          const trialReferences = references.slice();
+          const heard = pitch.rejection ? null : heardSecond(capture, baselineCount, trialReferences, shot.actualMs);
+          reading = { heard, pitchHz: pitch.pitchHz,
+            rejection: pitch.rejection && (pitch.rejection + (pitch.note ? ' (' + noteName(pitch.note) + ')' : '')) };
+          const label = shot.actualMs ? shot.actualMs + ' ms pair' : 'Reference strike';
+          const outcome = pitch.rejection ?? (heard === null ? 'inconclusive' : heard ? 'heard' : 'missed');
+          setStatus(noteName(shot.note) + ' · ' + label + ' · ' + outcome);
+          result = await api('sample', { id: session.id, token: shot.token, ...reading });
+          if (!result.paused) references = trialReferences;
+        } else {
+          reading = acousticReading(capture, baselineCount, shot.note);
+          setStatus(noteName(shot.note) + ' · Key ' + shot.index + ' of ' + shot.total + ' · Velocity ' +
+            shot.velocity + (shot.variant ? ' · Phase test ' + shot.variant : '') + ' · ' +
+            (reading.db === null ? reading.rejection : fmtDb(reading.db)));
+          result = await api('sample', { id: session.id, token: shot.token, ...reading });
+        }
+      }
+      frames = null;
+      if (result.keyResult && !session.bounce) {
+        const key = dashboard.keys.find(key => key.note === result.keyResult.note);
+        if (key) key.status = result.keyResult.outcome;
+        renderKeyboard();
+        if (Number(note.value) === result.keyResult.note) refreshDetail();
+        progress.value++;
+      } else if (result.keyResult && session.bounce) {
+        progress.value++;
+      }
       if (result.done) {
+        session.id = null;
         progress.value = progress.max;
-        if (result.error) throw new Error(result.error + '. Measurements are available for download.');
-        if (bounce) {
-          const bracketed = result.outcomes.filter(key => key.outcome === 'bracketed').length;
-          const floor = result.outcomes.filter(key => key.outcome === 'floor-reached').length;
-          setStatus('Bounceback results saved. ' + (run.total === 1 ? bounceSummary(result.keyResult) :
-            bracketed + ' bracketed, ' + floor + ' reached the test floor, ' +
-            (run.total - bracketed - floor) + ' inconclusive or without a passing pair.'));
-        } else setStatus('Calibration saved. Common range ' + result.rangeDb.map(db => db.toFixed(1)).join(' to ') + ' dB.');
-        run = null;
+        showResult(result, session);
         break;
       }
-      await wait(650);
+      if (result.retryAfterMs) await wait(result.retryAfterMs);
+      else if (!session.hold && !session.stopped) await wait(650);
     }
   } catch (error) {
-    if (!cancelled) setStatus(error.message);
+    if (!session.stopped) setStatus(error.message);
   } finally {
-    if (run) await api('stop', { id: run.id }).catch(() => {});
-    run = null;
+    if (session.id) await api('stop', { id: session.id }).catch(() => {});
     stream?.getTracks().forEach(track => track.stop());
     if (context) await context.close().catch(() => {});
-    if (cancelled) setStatus('Calibration stopped.');
-    setBusy(false);
-    await refresh();
+    if (session.stopped) setStatus(session.stopMessage ?? 'Calibration stopped.');
+    current = null;
+    try { await refresh(); } finally { syncControls(); }
   }
 }
 
+element('key-start').addEventListener('click', action(() => runSweep('loudness', [Number(note.value)])));
+element('selected-start').addEventListener('click', action(() => runSweep('loudness', [...selected])));
 element('start').addEventListener('click', action(() => runSweep('loudness')));
-element('bounce-start').addEventListener('click', action(() => runSweep('bounceback')));
+element('play-strike').addEventListener('click', action(async () => {
+  const velocity = element('test-velocity');
+  if (!velocity.reportValidity()) return;
+  const midi = Number(note.value);
+  auditioning = true;
+  syncControls();
+  try {
+    const reply = await api('audition', { note: midi, velocity: velocity.valueAsNumber });
+    setStatus(noteName(midi) + ' released. Phase PWM ' + reply.phases.map(phase => phase[0]).join(' / ') + '.');
+  } finally {
+    auditioning = false;
+    syncControls();
+  }
+}));
+element('audition-form').addEventListener('submit', action(() => runSweep('test', [Number(note.value)])));
+element('bounce-start').addEventListener('click', action(() =>
+  runSweep('bounceback', element('bounce-all').checked ? undefined : [Number(note.value)])));
+
+element('pause').addEventListener('click', action(async () => {
+  const session = current;
+  if (!session?.id || session.changing) return;
+  const paused = !session.hold;
+  if (paused) session.hold = true;
+  session.changing = true;
+  syncControls();
+  try {
+    const result = await api('control', { id: session.id, paused });
+    if (session.stopped || !session.id) return;
+    if (paused) {
+      setStatus('Paused. Resume to retry any interrupted strike and continue.');
+    } else {
+      await wait(result.retryAfterMs);
+      if (session.stopped) return;
+      session.hold = false;
+      session.wake?.();
+      setStatus('Calibration resumed.');
+    }
+  } catch (error) {
+    if (session.id && !session.stopped) {
+      session.stopMessage = error.message;
+      session.stopped = true;
+      session.wake?.();
+    }
+  } finally {
+    session.changing = false;
+    syncControls();
+  }
+}));
 
 element('stop').addEventListener('click', action(async () => {
-  cancelled = true;
-  if (run) await api('stop', { id: run.id });
+  const session = current;
+  if (!session) return;
+  session.stopped = true;
+  session.wake?.();
+  syncControls();
+  if (session.id) await api('stop', { id: session.id });
 }));
 window.addEventListener('pagehide', () => {
-  if (run) navigator.sendBeacon('/api/calibration/stop',
-    new Blob([JSON.stringify({ id: run.id })], { type: 'application/json' }));
+  if (current?.id) navigator.sendBeacon('/api/calibration/stop',
+    new Blob([JSON.stringify({ id: current.id })], { type: 'application/json' }));
 });
-refresh();
+new ResizeObserver(drawPlot).observe(element('plot'));
+chooseKey(60, true, false);
+refresh().catch(error => setStatus(error.message));
