@@ -4,6 +4,7 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
+    "start:free-play": "ng serve --configuration production --host 127.0.0.1 --port 4201 --proxy-config proxy.free-play.json",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",

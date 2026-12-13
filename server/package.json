@@ -6,6 +6,7 @@
   },
   "scripts": {
     "start": "node main.js",
+    "dev:free-play": "node dev/free-play.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

@@ -84,6 +84,10 @@ A targeted retry updates the existing playback profile when the microphone and P
 
 On 13 December 2026, `branch-auto-calibration-fixed` passed all 23 tests with `npm --prefix server test` and built with `npm --prefix ui run build`. The Angular build emitted the shared walnut texture and retained the existing initial-bundle budget warning. Headless Chrome with a simulated piano verified light and dark appearance, click-to-toggle selection, hiding and restoring the single-key detail, selecting all enabled keys, and starting both targeted and full runs. The mobile check kept horizontal scrolling within the keyboard. The updated calibration page also opened in the desktop browser with sample curves and failures.
 
+## Local free play preview
+
+On `codex/local-free-play-test`, `npm --prefix server run dev:free-play` and `npm --prefix ui run start:free-play` were checked with Node.js 24.22.3. Headless Chrome opened the loopback preview on port 4201, loaded its disposable library, and showed the key lighting on press and clearing on release. The simulator logged Note On 60 at 50% and Note Off 60. All 14 backend and 12 ChromeHeadless tests passed.
+
 ## Bench procedure
 
 1. Claim the ESP32 through the firmware coordinator. Keep actuator power disconnected for the USB bench. Run `node server/test/bench-fixtures.js <output-directory>` and upload the three fixtures using a disposable library.
