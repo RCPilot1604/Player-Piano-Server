@@ -16,6 +16,8 @@ const statuses = { calibrated: 'Calibrated', failed: 'Failed', stale: 'Needs rec
   measured: 'Measured', untested: 'Untested' };
 const phases = ['Startup', 'Velocity', 'Hold'];
 const fmtDb = value => value.toFixed(1) + ' dBFS';
+const pitchText = ({ pitchHz, pitchWarning }) =>
+  [pitchHz == null ? '' : pitchHz.toFixed(1) + ' Hz', pitchWarning].filter(Boolean).join(' · ');
 const buttons = new Map();
 const selected = new Set();
 let dashboard = { keys: [], busy: false };
@@ -277,7 +279,9 @@ function renderDetail(detail) {
   element('key-values').replaceChildren();
   addValue('Velocity limits', low === '' ? (shown?.bounds?.join('–') ?? 'Piano defaults') : low + '–' + high);
   if (shown) {
-    addValue('Verified strikes', samples.filter(sample => sample.db !== null).length + ' / ' + samples.length);
+    addValue('Accepted strikes', samples.filter(sample => sample.db !== null).length + ' / ' + samples.length);
+    const pitchWarnings = samples.filter(sample => sample.pitchWarning).length;
+    if (pitchWarnings) addValue('Pitch warnings', pitchWarnings + ' / ' + samples.length);
     if (shown.curve?.length) addValue('Measured response', fmtDb(shown.curve[0].db) + ' to ' + fmtDb(shown.curve.at(-1).db));
     const date = latest?.measuredAt ?? detail.profileInfo?.measuredAt;
     if (date) addValue('Measured', new Date(date).toLocaleString());
@@ -308,14 +312,14 @@ function renderDetail(detail) {
     samples.map(sample => [sample.velocity, sample.variant ?
       phases[Math.floor((sample.variant - 1) / 2)] + (sample.variant % 2 ? ' PWM' : ' duration') : 'Standard',
       sample.db === null ? sample.rejection : fmtDb(sample.db),
-      sample.pitchHz == null ? '—' : sample.pitchHz.toFixed(1) + ' Hz',
+      pitchText(sample) || '—',
       sample.phases.map(([pwm, duration, elapsed]) => pwm + ' / ' + duration + ' ms (' + elapsed + ' ms observed)').join(' · ')]));
   addTable('Bounceback trials', ['Requested interval', 'Actual interval', 'Result', 'Pitch'],
     (detail?.bounceback?.trials ?? []).map(trial => [
       trial.requestedMs ? trial.requestedMs + ' ms' : 'Reference',
       trial.actualMs ? trial.actualMs + ' ms' : '—',
       trial.rejection ?? (trial.heard === null ? 'Inconclusive' : trial.heard ? 'Heard' : 'Missed'),
-      trial.pitchHz == null ? '—' : trial.pitchHz.toFixed(1) + ' Hz',
+      pitchText(trial) || '—',
     ]));
   element('measurement-details').hidden = !tables.childElementCount;
 }
@@ -566,21 +570,29 @@ function heardSecond(frames, baselineCount, references, interval) {
   return false;
 }
 
+function pitchObservation(frames, baselineCount, midi) {
+  try {
+    const { pitchHz, note: heardNote, rejection } = verifyPitch(frames, baselineCount, midi);
+    const pitchWarning = heardNote == null ? rejection : 'Pitch estimate differs (' + noteName(heardNote) + ')';
+    return { pitchHz, pitchWarning };
+  } catch {
+    return { pitchWarning: 'Pitch estimate unavailable' };
+  }
+}
+
 function acousticReading(frames, baselineCount, midi) {
   const loudness = measure(frames, baselineCount);
-  if (loudness.db === null) return loudness;
-  const pitch = verifyPitch(frames, baselineCount, midi);
-  if (pitch.rejection) return { db: null, pitchHz: pitch.pitchHz, rejection: pitch.rejection +
-    (pitch.note ? ' (' + noteName(pitch.note) + ')' : '') };
-  return { ...loudness, pitchHz: pitch.pitchHz };
+  return loudness.db === null ? loudness : { ...loudness, ...pitchObservation(frames, baselineCount, midi) };
 }
 
 function showResult(result, session) {
   if (result.testResult) {
-    const { note, db, pitchHz, rejection, phases } = result.testResult;
+    const { note, db, rejection, phases } = result.testResult;
+    const pitch = pitchText(result.testResult);
     setStatus(db === null ? noteName(note) + ' test failed. ' + rejection + '.' :
-      noteName(note) + ' verified at ' + pitchHz.toFixed(1) + ' Hz, ' + fmtDb(db) +
-      '. Phase PWM ' + phases.map(phase => phase[0]).join(' / ') + '.');
+      noteName(note) + ' loudness accepted at ' + fmtDb(db) + '. ' +
+      (pitch ? 'Pitch diagnostic: ' + pitch + '. ' : '') +
+      'Phase PWM ' + phases.map(phase => phase[0]).join(' / ') + '.');
   } else if (session.bounce) {
     const passed = result.outcomes.filter(key => ['bracketed', 'floor-reached'].includes(key.outcome)).length;
     setStatus(session.total === 1 ? bounceSummary(result.keyResult) :
@@ -657,21 +669,20 @@ async function runSweep(mode, notes) {
             referenceNote = shot.note;
             references = [];
           }
-          const pitch = verifyPitch(capture, baselineCount, shot.note);
           const trialReferences = references.slice();
-          const heard = pitch.rejection ? null : heardSecond(capture, baselineCount, trialReferences, shot.actualMs);
-          reading = { heard, pitchHz: pitch.pitchHz,
-            rejection: pitch.rejection && (pitch.rejection + (pitch.note ? ' (' + noteName(pitch.note) + ')' : '')) };
+          const heard = heardSecond(capture, baselineCount, trialReferences, shot.actualMs);
+          reading = { heard, ...pitchObservation(capture, baselineCount, shot.note) };
           const label = shot.actualMs ? shot.actualMs + ' ms pair' : 'Reference strike';
-          const outcome = pitch.rejection ?? (heard === null ? 'inconclusive' : heard ? 'heard' : 'missed');
-          setStatus(noteName(shot.note) + ' · ' + label + ' · ' + outcome);
+          const outcome = heard === null ? 'inconclusive' : heard ? 'heard' : 'missed';
+          setStatus([noteName(shot.note), label, outcome, reading.pitchWarning].filter(Boolean).join(' · '));
           result = await api('sample', { id: session.id, token: shot.token, ...reading });
           if (!result.paused) references = trialReferences;
         } else {
           reading = acousticReading(capture, baselineCount, shot.note);
           setStatus(noteName(shot.note) + ' · Key ' + shot.index + ' of ' + shot.total + ' · Velocity ' +
             shot.velocity + (shot.variant ? ' · Phase test ' + shot.variant : '') + ' · ' +
-            (reading.db === null ? reading.rejection : fmtDb(reading.db)));
+            (reading.db === null ? reading.rejection : fmtDb(reading.db)) +
+            (reading.pitchWarning ? ' · ' + reading.pitchWarning : ''));
           result = await api('sample', { id: session.id, token: shot.token, ...reading });
         }
       }

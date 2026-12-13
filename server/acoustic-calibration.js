@@ -410,22 +410,20 @@ class AcousticCalibration {
     return this.strike(note, velocity);
   }
 
-  async record({ id, token, db, rejection, heard, pitchHz }) {
+  async record({ id, token, db, rejection, heard, pitchHz, pitchWarning }) {
     const run = this.getRun(id);
     if (run.paused) return { paused: true };
     if (!run.shot || run.shot.token !== token) throw new Error('This measurement is no longer current');
-    if (run.bounce) return this.recordBounce(run, heard, pitchHz, rejection);
-    if (!(db === null || (Number.isFinite(db) && db >= -120 && db <= 10)) ||
-        !(pitchHz == null || (Number.isFinite(pitchHz) && pitchHz >= 20 && pitchHz <= 5000))) {
+    const pitch = {
+      ...(Number.isFinite(pitchHz) && pitchHz >= 20 && pitchHz <= 5000 ? { pitchHz } : {}),
+      ...(pitchWarning ? { pitchWarning: String(pitchWarning).slice(0, 120) } : {}),
+    };
+    if (run.bounce) return this.recordBounce(run, heard, pitch, rejection);
+    if (!(db === null || (Number.isFinite(db) && db >= -120 && db <= 10))) {
       throw new Error('Invalid acoustic measurement');
     }
-    const note = run.notes[run.keys.length];
-    const expectedHz = 440 * 2 ** ((note - 69) / 12);
-    if (db !== null && (pitchHz == null || Math.abs(1200 * Math.log2(pitchHz / expectedHz)) >= 50)) {
-      throw new Error('A verified pitch matching the target key is required for a loudness measurement');
-    }
     const { token: _, ...shot } = run.shot;
-    const reading = { ...shot, db, ...(pitchHz != null ? { pitchHz } : {}),
+    const reading = { ...shot, db, ...pitch,
       ...(db === null ? { rejection: String(rejection ?? '').slice(0, 120) } : {}) };
     run.shot = null;
     if (run.test) {
@@ -465,7 +463,7 @@ class AcousticCalibration {
     }
     const accepted = key.samples.filter(sample => sample.db !== null).length;
     const reason = usableCurve(curve) ? null : accepted === 0
-      ? (key.samples.find(sample => sample.rejection)?.rejection ?? 'No verified strikes')
+      ? (key.samples.find(sample => sample.rejection)?.rejection ?? 'No accepted strikes')
       : 'Fewer than three repeatable points or less than 3 dB of dynamic range';
     return this.completeKey(run, curve, reason);
   }
@@ -544,12 +542,11 @@ class AcousticCalibration {
     return { done: true, keyResult: attempts[key.note], failed, applied, error, rangeDb: next.profile?.rangeDb };
   }
 
-  async recordBounce(run, heard, pitchHz, rejection) {
+  async recordBounce(run, heard, pitch, rejection) {
     if (!run.shot || ![true, false, null].includes(heard)) throw new Error('Invalid bounceback measurement');
     const key = run.key;
     const { token: _, ...shot } = run.shot;
-    key.trials.push({ ...shot, heard,
-      ...(Number.isFinite(pitchHz) ? { pitchHz } : {}),
+    key.trials.push({ ...shot, heard, ...pitch,
       ...(heard === null && rejection ? { rejection: String(rejection).slice(0, 120) } : {}) });
     run.shot = null;
     this.renew(run);
