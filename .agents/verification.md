@@ -82,6 +82,8 @@ On the bench, open the calibration dashboard and use the key selector or keyboar
 
 A targeted retry updates the existing playback profile when the microphone and PWM range match and the new curve covers its active loudness range. Completed measurements remain available in the dashboard and export. Use all enabled keys when establishing a new shared loudness range after a setup change. The firmware wire protocol is unchanged. Physical piano and microphone verification remains open.
 
+On 13 December 2026, `branch-auto-calibration-fixed` passed all 23 tests with `npm --prefix server test` and built with `npm --prefix ui run build`. The Angular build emitted the shared walnut texture and retained the existing initial-bundle budget warning. Headless Chrome with a simulated piano verified light and dark appearance, click-to-toggle selection, hiding and restoring the single-key detail, selecting all enabled keys, and starting both targeted and full runs. The mobile check kept horizontal scrolling within the keyboard. The updated calibration page also opened in the desktop browser with sample curves and failures.
+
 ## Bench procedure
 
 1. Claim the ESP32 through the firmware coordinator. Keep actuator power disconnected for the USB bench. Run `node server/test/bench-fixtures.js <output-directory>` and upload the three fixtures using a disposable library.

@@ -88,6 +88,11 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   assert.match(await page.text(), /Bounceback limit/);
   assert.equal((await fetch(origin + '/calibration/meter.js')).status, 200);
   assert.equal((await fetch(origin + '/calibration/pitch.js')).status, 200);
+  const theme = await fetch(origin + '/calibration/player-theme.css');
+  assert.match(await theme.text(), /--walnut-veneer/);
+  const veneer = await fetch(origin + '/calibration/walnut-veneer.webp');
+  assert.equal(veneer.headers.get('content-type'), 'image/webp');
+  assert.equal(Buffer.from(await veneer.arrayBuffer()).toString('ascii', 8, 12), 'WEBP');
   const dashboard = await (await fetch(api + 'dashboard')).json();
   assert.equal(dashboard.keys.length, 88);
   assert.deepEqual(dashboard.keys.find(key => key.note === 60),

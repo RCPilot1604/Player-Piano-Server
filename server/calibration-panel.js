@@ -7,6 +7,8 @@ const microphone = element('microphone');
 const minimum = element('minimum');
 const maximum = element('maximum');
 const progress = element('progress');
+const appearance = element('appearance');
+const appearanceKey = 'player-piano.appearance';
 const setStatus = message => { element('status').textContent = message; };
 const names = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const noteName = midi => names[midi % 12] + (Math.floor(midi / 12) - 1);
@@ -37,7 +39,16 @@ for (let midi = 21; midi <= 108; midi++) {
   key.style.width = width / 52 * 100 + '%';
   if (midi === 21 || midi % 12 === 0) key.textContent = name;
   if (!sharp) white++;
-  key.addEventListener('click', () => chooseKey(midi));
+  key.addEventListener('click', () => {
+    if (!current && key.dataset.disabled !== 'true') {
+      if (selected.delete(midi)) {
+        finishSelection(midi);
+        return;
+      }
+      selected.add(midi);
+    }
+    chooseKey(midi);
+  });
   key.addEventListener('keydown', event => {
     const target = { ArrowLeft: midi - 1, ArrowRight: midi + 1, Home: 21, End: 108 }[event.key];
     if (!buttons.has(target)) return;
@@ -58,6 +69,28 @@ async function api(path, body) {
   const data = await response.json();
   if (!response.ok) throw new Error(data.message);
   return data;
+}
+
+function selectableKeys() {
+  return dashboard.keys.filter(key => key.enabled !== false);
+}
+
+function fullSelection() {
+  const available = selectableKeys();
+  return available.length > 0 && selected.size === available.length;
+}
+
+function renderSelection() {
+  const group = selected.size > 1;
+  element('key-detail').hidden = group;
+  element('selection-detail').hidden = !group;
+  if (group) {
+    const keys = [...selected].sort((a, b) => a - b);
+    const visible = keys.slice(0, 12).map(noteName).join(', ');
+    element('selection-title').textContent = keys.length + ' keys selected';
+    element('selected-notes').textContent = fullSelection() ? 'All available keys' :
+      visible + (keys.length > 12 ? ' and ' + (keys.length - 12) + ' more' : '');
+  }
 }
 
 function renderKeyboard() {
@@ -85,6 +118,7 @@ function renderKeyboard() {
     (dashboard.powered === true ? 'Piano ready' : dashboard.powered === false ? 'Piano unavailable for strikes' : 'Piano connected') :
     'Calibration device offline';
   element('connection').dataset.status = dashboard.powered === true ? 'calibrated' : 'untested';
+  renderSelection();
   syncControls();
 }
 
@@ -94,18 +128,25 @@ function syncControls() {
   const runningElsewhere = dashboard.busy && !active;
   const canEdit = !active && !runningElsewhere && !auditioning;
   const canStart = canEdit && !refreshing && !loadingDetail && dashboard.connected && dashboard.powered !== false;
-  const canUseKey = canStart && key?.enabled !== false;
-  for (const id of ['minimum', 'maximum', 'save', 'reset', 'test-velocity', 'list-inputs',
+  const multiKey = selected.size > 1;
+  const canUseKey = canStart && !multiKey && key?.enabled !== false;
+  for (const id of ['minimum', 'maximum', 'save', 'reset']) element(id).disabled = !canEdit || multiKey;
+  for (const id of ['test-velocity', 'list-inputs',
     'microphone', 'characterize', 'bounce-all']) element(id).disabled = !canEdit;
   element('refresh-device').disabled = active || auditioning || refreshing || loadingDetail;
-  element('start').disabled = !canStart;
+  element('start').disabled = !canStart || !selectableKeys().length;
   element('key-start').disabled = !canUseKey;
   element('audition').disabled = !canUseKey;
   element('play-strike').disabled = !canUseKey;
   element('bounce-start').disabled = !(element('bounce-all').checked ? canStart : canUseKey);
   element('select-key').checked = selected.has(Number(note.value));
   element('select-key').disabled = active || key?.enabled === false;
-  element('selection-count').textContent = selected.size + ' selected';
+  const selectionCount = selected.size + ' selected';
+  if (element('selection-count').textContent !== selectionCount) element('selection-count').textContent = selectionCount;
+  const available = selectableKeys();
+  const all = fullSelection();
+  element('select-all').disabled = active || !available.length || all;
+  element('selected-start').textContent = all ? 'Run full calibration' : 'Calibrate selected';
   element('select-failed').disabled = active || !dashboard.keys.some(key =>
     key.status === 'failed' && key.enabled !== false && !selected.has(key.note));
   element('clear-selection').disabled = active || !selected.size;
@@ -145,6 +186,7 @@ async function refresh() {
 }
 
 function refreshDetail() {
+  if (selected.size > 1) return detailQueue;
   const request = ++detailRequest;
   const midi = Number(note.value);
   loadingDetail = true;
@@ -215,12 +257,12 @@ function renderDetail(detail) {
     ? 'Latest attempt' : activeLabel : '';
   const legend = element('plot-legend');
   legend.replaceChildren();
-  for (const [data, label, status] of [[plot.samples, 'Measured strike', 'untested'],
-    [plot.curve, 'Fitted curve', 'measured'], [plot.comparison, activeLabel, 'calibrated'],
-    [plot.missing, 'Rejected strike', 'failed']]) {
+  for (const [data, label, series] of [[plot.samples, 'Measured strike', 'samples'],
+    [plot.curve, 'Fitted curve', 'fit'], [plot.comparison, activeLabel, 'comparison'],
+    [plot.missing, 'Rejected strike', 'rejected']]) {
     if (!data.length) continue;
     const item = document.createElement('span');
-    item.dataset.status = status;
+    item.dataset.series = series;
     item.textContent = label;
     legend.append(item);
   }
@@ -290,6 +332,8 @@ function drawPlot() {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.scale(ratio, ratio);
+  const colors = getComputedStyle(canvas);
+  const color = token => colors.getPropertyValue(token).trim();
   const margin = { left: 53, top: 23, right: 17, bottom: 46 };
   const floor = height - margin.bottom;
   const range = [...plot.samples, ...plot.curve, ...plot.comparison].map(point => point.db);
@@ -303,32 +347,34 @@ function drawPlot() {
   ctx.lineWidth = 1;
   for (let index = 0; index <= 4; index++) {
     const value = low + (high - low) * index / 4;
-    ctx.strokeStyle = '#344153';
+    ctx.strokeStyle = color('--stage-line');
     ctx.beginPath();
     ctx.moveTo(margin.left, y(value));
     ctx.lineTo(width - margin.right, y(value));
     ctx.stroke();
     if (range.length) {
-      ctx.fillStyle = '#a9b5c6';
+      ctx.fillStyle = color('--plot-label');
       ctx.fillText(value.toFixed(0), margin.left - 7, y(value));
     }
   }
-  ctx.fillStyle = '#a9b5c6';
+  ctx.fillStyle = color('--plot-label');
   ctx.textAlign = 'center';
   for (const velocity of [0, 32, 64, 96, 127]) ctx.fillText(velocity, x(velocity), floor + 15);
   ctx.fillText('MIDI velocity', x(64), height - 11);
   if (range.length) ctx.fillText('dBFS', margin.left - 23, 12);
 
-  ctx.fillStyle = '#a3aec0';
+  ctx.fillStyle = color('--plot-sample');
   for (const point of plot.samples) {
     ctx.beginPath();
     ctx.arc(x(point.velocity), y(point.db), 2.7, 0, Math.PI * 2);
     ctx.fill();
   }
-  for (const [curve, color, dashed] of [[plot.comparison, '#63dcad', [5, 4]], [plot.curve, '#8fbfff', []]]) {
+  for (const [curve, token, dashed] of [
+    [plot.comparison, '--plot-comparison', [5, 4]], [plot.curve, '--plot-fit', []],
+  ]) {
     if (!curve.length) continue;
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
+    ctx.strokeStyle = color(token);
+    ctx.fillStyle = color(token);
     ctx.lineWidth = 2;
     ctx.setLineDash(dashed);
     ctx.beginPath();
@@ -342,7 +388,7 @@ function drawPlot() {
     }
   }
   ctx.setLineDash([]);
-  ctx.strokeStyle = '#ff8391';
+  ctx.strokeStyle = color('--plot-rejected');
   for (const point of plot.missing) {
     const position = x(point.velocity);
     ctx.beginPath();
@@ -361,6 +407,20 @@ function action(handler) {
   };
 }
 
+function applyAppearance(saved) {
+  const mode = saved === 'light' || saved === 'dark' ? saved : 'system';
+  document.documentElement.dataset.appearance = mode;
+  appearance.value = mode;
+}
+try { applyAppearance(localStorage.getItem(appearanceKey)); } catch { applyAppearance('system'); }
+appearance.addEventListener('change', () => {
+  applyAppearance(appearance.value);
+  try { localStorage.setItem(appearanceKey, appearance.value); } catch { /* The current page keeps the choice. */ }
+});
+window.addEventListener('storage', event => {
+  if (event.key === appearanceKey || event.key === null) applyAppearance(event.newValue);
+});
+
 element('refresh-device').addEventListener('click', action(refresh));
 note.addEventListener('change', () => chooseKey(Number(note.value), true));
 element('bounce-all').addEventListener('change', syncControls);
@@ -370,13 +430,21 @@ element('select-key').addEventListener('change', event => {
   else selected.delete(midi);
   renderKeyboard();
 });
+function finishSelection(fallback = Number(note.value)) {
+  const midi = selected.size === 1 ? selected.values().next().value : fallback;
+  chooseKey(midi, midi !== Number(note.value));
+}
+element('select-all').addEventListener('click', () => {
+  for (const key of selectableKeys()) selected.add(key.note);
+  finishSelection();
+});
 element('select-failed').addEventListener('click', () => {
-  for (const key of dashboard.keys) if (key.status === 'failed' && key.enabled !== false) selected.add(key.note);
-  renderKeyboard();
+  for (const key of selectableKeys()) if (key.status === 'failed') selected.add(key.note);
+  finishSelection();
 });
 element('clear-selection').addEventListener('click', () => {
   selected.clear();
-  renderKeyboard();
+  finishSelection();
 });
 const save = (min, max) => api('limits', { note: Number(note.value), min, max });
 element('limits-form').addEventListener('submit', action(async () => {
@@ -626,7 +694,7 @@ async function runSweep(mode, notes) {
 }
 
 element('key-start').addEventListener('click', action(() => runSweep('loudness', [Number(note.value)])));
-element('selected-start').addEventListener('click', action(() => runSweep('loudness', [...selected])));
+element('selected-start').addEventListener('click', action(() => runSweep('loudness', fullSelection() ? undefined : [...selected])));
 element('start').addEventListener('click', action(() => runSweep('loudness')));
 element('play-strike').addEventListener('click', action(async () => {
   const velocity = element('test-velocity');

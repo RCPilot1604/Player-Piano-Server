@@ -4,120 +4,147 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Piano calibration</title>
+  <link rel="stylesheet" href="/calibration/player-theme.css">
   <link rel="stylesheet" href="/calibration/style.css">
   <script type="module" src="/calibration/panel.js"></script>
 </head>
 <body>
-<main>
-  <header class="page-heading">
-    <div><p class="overline">Player Piano</p><h1>Piano calibration</h1></div>
-    <div class="connection">
-      <span id="connection" class="pill">Checking piano…</span>
-      <button type="button" id="refresh-device">Refresh</button>
-    </div>
+<div class="app-shell">
+  <header class="masthead">
+    <div class="masthead-title"><span class="brand-mark" aria-hidden="true"></span>Player Piano</div>
+    <label class="appearance">
+      <span>Appearance</span>
+      <select id="appearance">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
   </header>
+  <main>
+    <header class="page-heading">
+      <h1>Piano calibration</h1>
+      <div class="connection">
+        <span id="connection" class="pill">Checking piano…</span>
+        <button type="button" id="refresh-device">Refresh</button>
+      </div>
+    </header>
 
-  <section class="keyboard-panel" aria-labelledby="keyboard-title">
-    <div class="section-heading">
-      <div><h2 id="keyboard-title">Keyboard</h2><p id="counts">88 keys</p></div>
-      <label class="jump">Go to key <select id="note"></select></label>
-    </div>
-    <div class="keyboard-scroll" id="keyboard-scroll">
-      <div id="keyboard" aria-label="88-key calibration status"></div>
-    </div>
-    <ul class="legend" aria-label="Key status legend">
-      <li data-status="calibrated">Calibrated</li><li data-status="failed">Failed</li>
-      <li data-status="stale">Needs recalibration</li><li data-status="measured">Measured</li>
-      <li data-status="untested">Untested</li><li class="disabled-key">Actuator disabled</li>
-    </ul>
-    <div class="selection-bar">
-      <span id="selection-count">0 selected</span>
-      <button type="button" id="select-failed">Select failed keys</button>
-      <button type="button" id="clear-selection">Clear selection</button>
-      <button type="button" class="primary" id="selected-start">Calibrate selected</button>
-    </div>
-  </section>
-
-  <div class="workbench">
-    <section aria-labelledby="key-title">
-      <div class="section-heading key-heading">
-        <div><p class="overline">Key detail</p><h2 id="key-title">C4</h2><p id="key-subtitle">MIDI 60</p></div>
-        <div class="key-heading-actions">
-          <span id="key-status" class="pill">Untested</span>
-          <label class="check"><input type="checkbox" id="select-key"> Add to selection</label>
+    <section class="panel keyboard-panel" aria-labelledby="keyboard-title">
+      <div class="section-heading">
+        <div>
+          <h2 id="keyboard-title">Keyboard</h2>
+          <p id="counts">88 keys</p>
+          <p id="key-selection-hint">Click keys to select or deselect them.</p>
+        </div>
+        <label class="jump">Go to key <select id="note"></select></label>
+      </div>
+      <div class="keyboard-cabinet">
+        <div class="keyboard-scroll" id="keyboard-scroll">
+          <div id="keyboard" aria-label="88-key calibration status" aria-describedby="key-selection-hint"></div>
         </div>
       </div>
-      <div class="chart-heading"><h3>Velocity response</h3><span id="curve-source"></span></div>
-      <div id="plot">
-        <p id="plot-empty">No acoustic measurements for this key yet.</p>
-        <canvas id="curve" role="img" aria-label="Velocity response chart" hidden></canvas>
+      <ul class="legend" aria-label="Key status legend">
+        <li data-status="calibrated">Calibrated</li><li data-status="failed">Failed</li>
+        <li data-status="stale">Needs recalibration</li><li data-status="measured">Measured</li>
+        <li data-status="untested">Untested</li><li class="disabled-key">Actuator disabled</li>
+      </ul>
+      <div class="selection-bar">
+        <span id="selection-count" aria-live="polite">0 selected</span>
+        <button type="button" id="select-all">Select all keys</button>
+        <button type="button" id="select-failed">Select failed keys</button>
+        <button type="button" id="clear-selection">Clear selection</button>
+        <button type="button" class="primary" id="selected-start">Calibrate selected</button>
       </div>
-      <div id="plot-legend" class="plot-legend" hidden></div>
-      <dl id="key-values" class="key-values"></dl>
-      <p id="note-status" class="detail-message" hidden></p>
-      <details id="measurement-details" hidden>
-        <summary>Measurement values</summary>
-        <div id="measurements" class="measurement-tables"></div>
-      </details>
     </section>
 
-    <aside aria-label="Calibration controls">
-      <section aria-labelledby="run-title">
-        <h2 id="run-title">Run calibration</h2>
-        <p>Keep the room quiet and the microphone fixed. Pause playback before starting.</p>
-        <div class="microphone-row">
-          <label>Microphone <select id="microphone"><option value="">System default</option></select></label>
-          <button id="list-inputs">Find inputs</button>
-        </div>
-        <label class="check phase-check"><input type="checkbox" id="characterize" checked> Measure phase PWM and duration</label>
-        <div class="actions">
-          <button class="primary" id="key-start">Calibrate C4</button>
-          <button id="start">Calibrate all enabled keys</button>
-        </div>
-      </section>
-      <section aria-labelledby="tests-title">
-        <h2 id="tests-title">Key tests</h2>
-        <form id="audition-form" class="test-form">
-          <label>Strike velocity <input id="test-velocity" type="number" min="0" max="127" value="64" required></label>
-          <div class="actions">
-            <button id="audition">Test C4 with mic</button>
-            <button type="button" id="play-strike">Play strike</button>
+    <div class="workbench">
+      <section class="panel" id="key-detail" aria-labelledby="key-title">
+        <div class="section-heading key-heading">
+          <div><h2 id="key-title">C4</h2><p id="key-subtitle">MIDI 60</p></div>
+          <div class="key-heading-actions">
+            <span id="key-status" class="pill">Untested</span>
+            <label class="check"><input type="checkbox" id="select-key"> Add to selection</label>
           </div>
-        </form>
-        <details>
-          <summary>Bounceback limit</summary>
-          <p>Measure the shortest repeatable interval between two strikes at the velocity above.</p>
-          <label class="check"><input type="checkbox" id="bounce-all"> Test all enabled keys</label>
-          <button id="bounce-start">Test bounceback</button>
+        </div>
+        <div class="chart-heading"><h3>Velocity response</h3><span id="curve-source"></span></div>
+        <div id="plot">
+          <p id="plot-empty">No acoustic measurements for this key yet.</p>
+          <canvas id="curve" role="img" aria-label="Velocity response chart" hidden></canvas>
+        </div>
+        <div id="plot-legend" class="plot-legend" hidden></div>
+        <dl id="key-values" class="key-values"></dl>
+        <p id="note-status" class="detail-message" hidden></p>
+        <details id="measurement-details" hidden>
+          <summary>Measurement values</summary>
+          <div id="measurements" class="measurement-tables"></div>
         </details>
       </section>
-      <section aria-labelledby="limits-title">
-        <h2 id="limits-title">Velocity limits</h2>
-        <form id="limits-form">
-          <div class="limit-fields">
-            <label>Minimum <input id="minimum" type="number" min="0" max="127" required></label>
-            <label>Maximum <input id="maximum" type="number" min="0" max="127" required></label>
-          </div>
-          <div class="actions">
-            <button id="save">Save limits</button>
-            <button type="button" id="reset">Use piano limits</button>
-          </div>
-        </form>
-      </section>
-    </aside>
-  </div>
 
-  <footer class="run-bar">
-    <div class="run-readout">
-      <p id="status" role="status">Ready</p>
-      <progress id="progress" value="0" max="1" aria-label="Keys tested" hidden></progress>
+      <section class="panel" id="selection-detail" aria-labelledby="selection-title" hidden>
+        <h2 id="selection-title">Selected keys</h2>
+        <p id="selected-notes"></p>
+        <p>Select one key to view its measurements.</p>
+      </section>
+
+      <aside aria-label="Calibration controls">
+        <section class="panel" aria-labelledby="run-title">
+          <h2 id="run-title">Run calibration</h2>
+          <p>Keep the room quiet and the microphone fixed. Pause playback before starting.</p>
+          <div class="microphone-row">
+            <label>Microphone <select id="microphone"><option value="">System default</option></select></label>
+            <button id="list-inputs">Find inputs</button>
+          </div>
+          <label class="check phase-check"><input type="checkbox" id="characterize" checked> Measure phase PWM and duration</label>
+          <div class="actions">
+            <button class="primary" id="key-start">Calibrate C4</button>
+            <button id="start">Run full calibration</button>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="tests-title">
+          <h2 id="tests-title">Key tests</h2>
+          <form id="audition-form" class="test-form">
+            <label>Strike velocity <input id="test-velocity" type="number" min="0" max="127" value="64" required></label>
+            <div class="actions">
+              <button id="audition">Test C4 with mic</button>
+              <button type="button" id="play-strike">Play strike</button>
+            </div>
+          </form>
+          <details>
+            <summary>Bounceback limit</summary>
+            <p>Measure the shortest repeatable interval between two strikes at the velocity above.</p>
+            <label class="check"><input type="checkbox" id="bounce-all"> Test all enabled keys</label>
+            <button id="bounce-start">Test bounceback</button>
+          </details>
+        </section>
+        <section class="panel" aria-labelledby="limits-title">
+          <h2 id="limits-title">Velocity limits</h2>
+          <form id="limits-form">
+            <div class="limit-fields">
+              <label>Minimum <input id="minimum" type="number" min="0" max="127" required></label>
+              <label>Maximum <input id="maximum" type="number" min="0" max="127" required></label>
+            </div>
+            <div class="actions">
+              <button id="save">Save limits</button>
+              <button type="button" id="reset">Use piano limits</button>
+            </div>
+          </form>
+        </section>
+      </aside>
     </div>
-    <div class="actions">
-      <button id="pause" disabled>Pause</button>
-      <button id="stop" disabled>Stop</button>
-      <a href="/api/calibration/export" download="acoustic-calibration.json">Download measurements</a>
-    </div>
-  </footer>
-</main>
+
+    <footer class="panel run-bar">
+      <div class="run-readout">
+        <p id="status" role="status">Ready</p>
+        <progress id="progress" value="0" max="1" aria-label="Keys tested" hidden></progress>
+      </div>
+      <div class="actions">
+        <button id="pause" disabled>Pause</button>
+        <button id="stop" disabled>Stop</button>
+        <a href="/api/calibration/export" download="acoustic-calibration.json">Download measurements</a>
+      </div>
+    </footer>
+  </main>
+</div>
 </body>
 </html>

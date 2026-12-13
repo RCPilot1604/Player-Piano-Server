@@ -17,6 +17,8 @@ const calibrationAssets = new Map([
   ['pitch.js', ['calibration-pitch.mjs', 'text/javascript']],
   ['meter.js', ['calibration-meter.js', 'text/javascript']],
   ['style.css', ['calibration.css', 'text/css']],
+  ['player-theme.css', ['player-theme.css', 'text/css']],
+  ['walnut-veneer.webp', ['walnut-veneer.webp', 'image/webp']],
 ]);
 
 async function serveCalibrationAsset(file, type) {

@@ -103,6 +103,8 @@ jobs:
                 for (const [path, type] of [
                   ["/calibration", "text/html"],
                   ["/calibration/style.css", "text/css"],
+                  ["/calibration/player-theme.css", "text/css"],
+                  ["/calibration/walnut-veneer.webp", "image/webp"],
                   ["/calibration/panel.js", "text/javascript"],
                   ["/calibration/meter.js", "text/javascript"],
                   ["/calibration/pitch.js", "text/javascript"],
