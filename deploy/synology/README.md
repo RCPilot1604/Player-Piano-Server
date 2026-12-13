@@ -19,6 +19,33 @@ Review the workflow, installer, and verifier together in the deployment PR.
 After it merges, look for a published `synology-<run>-<attempt>-<sha>` release
 with `release.tar` and `release.sigstore.jsonl`.
 
+## Install the optional MAESTRO MIDI catalog
+
+Back up the library data and verify the running backend release includes catalog
+support. Download the MAESTRO v3.0.0 **MIDI-only** archive from the
+[dataset page](https://magenta.withgoogle.com/datasets/maestro#v300) and verify its
+published SHA-256. Extract the catalog into the existing data directory beside
+the configured database:
+
+    data/
+      db.json
+      catalog/
+        maestro-v3.0.0/
+          maestro-v3.0.0.json
+          2004/
+          ...
+
+With the piano idle, restart the backend. It imports only metadata and creates
+the Classical category if necessary. The MIDI files remain in the catalog
+directory and do not enter the image, public release, or upload directory.
+Restarting with the same manifest does not restore deleted catalog entries.
+The catalog is provided under CC BY-NC-SA 4.0.
+
+Verified on branch-music-repo-extension with Node.js 22.23.5 on 13 December
+2026. All 24 backend and 12 Chrome Headless tests passed, and the production UI
+built. All 1,276 files in the checksum-verified MAESTRO archive passed the
+server MIDI parser.
+
 ## Prepare the NAS while the live site is running
 
 Use the existing Container Manager project and actual volume path. The examples

@@ -1,6 +1,8 @@
 node_modules/
 /db.json
 /assets/midi/
+/data/catalog/
+/catalog/
 /acoustic-calibration.json
 /*.md
 
