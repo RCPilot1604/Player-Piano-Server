@@ -14,8 +14,11 @@ const { AcousticCalibration } = require('./acoustic-calibration');
 
 const calibrationAssets = new Map([
   ['panel.js', ['calibration-panel.js', 'text/javascript']],
+  ['pitch.js', ['calibration-pitch.mjs', 'text/javascript']],
   ['meter.js', ['calibration-meter.js', 'text/javascript']],
   ['style.css', ['calibration.css', 'text/css']],
+  ['player-theme.css', ['player-theme.css', 'text/css']],
+  ['walnut-veneer.webp', ['walnut-veneer.webp', 'image/webp']],
 ]);
 
 async function serveCalibrationAsset(file, type) {
@@ -161,6 +164,8 @@ async function start({
       return serveCalibrationAsset(...calibrationAssets.get(name));
     }
 
+    dashboard() { return this.execute(() => calibration.dashboard()); }
+    control(body) { return this.execute(() => calibration.control(body)); }
     status(note) { return this.execute(() => calibration.status(Number(note))); }
     limits(body) { return this.execute(async () => { await calibration.limits(body); return { ok: true }; }); }
     begin(body) { return this.execute(() => calibration.begin(body)); }
@@ -182,9 +187,10 @@ async function start({
   const calibrationRoutes = [
     ['page', Get('calibration')],
     ['asset', Get('calibration/:name'), Param('name')],
+    ['dashboard', Get('api/calibration/dashboard')],
     ['status', Get('api/calibration/status/:note'), Param('note')],
     ['export', Get('api/calibration/export')],
-    ...['limits', 'begin', 'next', 'sample', 'audition', 'stop'].map(name =>
+    ...['limits', 'begin', 'next', 'sample', 'audition', 'control', 'stop'].map(name =>
       [name, Post('api/calibration/' + name), Body()]),
   ];
   for (const [name, route, argument] of calibrationRoutes) {

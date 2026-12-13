@@ -41,8 +41,8 @@ test('bounceback sweep brackets a mock mechanical failure and persists results',
   let result;
   for (let shot = 0; shot < 40 && !result?.done; shot++) {
     calibration.nextProbeAt = 0;
-    const { actualMs } = await calibration.next({ id });
-    result = await calibration.record({ id, heard: actualMs === 0 || actualMs >= 59 });
+    const { actualMs, token } = await calibration.next({ id });
+    result = await calibration.record({ id, token, heard: actualMs === 0 || actualMs >= 59 });
   }
   assert.equal(result.keyResult.outcome, 'bracketed');
   assert.ok(result.keyResult.fastestPassMs >= 59 && result.keyResult.fastestPassMs <= 61);
@@ -87,6 +87,16 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   assert.match(page.headers.get('content-type'), /text\/html/);
   assert.match(await page.text(), /Bounceback limit/);
   assert.equal((await fetch(origin + '/calibration/meter.js')).status, 200);
+  assert.equal((await fetch(origin + '/calibration/pitch.js')).status, 200);
+  const theme = await fetch(origin + '/calibration/player-theme.css');
+  assert.match(await theme.text(), /--walnut-veneer/);
+  const veneer = await fetch(origin + '/calibration/walnut-veneer.webp');
+  assert.equal(veneer.headers.get('content-type'), 'image/webp');
+  assert.equal(Buffer.from(await veneer.arrayBuffer()).toString('ascii', 8, 12), 'WEBP');
+  const dashboard = await (await fetch(api + 'dashboard')).json();
+  assert.equal(dashboard.keys.length, 88);
+  assert.deepEqual(dashboard.keys.find(key => key.note === 60),
+    { note: 60, enabled: true, status: 'untested', active: false });
   assert.equal((await post('limits', { note: 60, min: 30, max: 110 })).status, 201);
   const status = await (await fetch(api + 'status/60')).json();
   assert.deepEqual(status.limits, [30, 110]);
@@ -100,6 +110,9 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   const run = await (await post('begin', {})).json();
   assert.ok(run.id);
   assert.deepEqual(await freePlayKey(true), { ok: false, error: 'Finish piano calibration before using free play' });
+  const paused = await post('control', { id: run.id, paused: true });
+  assert.equal((await paused.json()).paused, true);
+  assert.deepEqual(await (await post('next', { id: run.id })).json(), { paused: true });
   assert.equal((await post('stop', { id: run.id })).ok, true);
   const audition = await post('audition', { note: 60, velocity: 70 });
   assert.deepEqual((await audition.json()).phases, phases);
@@ -107,4 +120,114 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   await stored.load();
   const wire = Buffer.from(stored.wireProfile(), 'hex');
   assert.deepEqual([...wire.subarray(2 + 39 * 11, 2 + 39 * 11 + 3)], [30, 110, 255]);
+});
+
+test('pausing cancels the active device strike and retries the same shot with a fresh token', async () => {
+  const playback = { device: { data: { acousticCalibration: 1 } } };
+  const calibration = new AcousticCalibration(playback, null);
+  const probes = [];
+  const cancelled = [];
+  playback.device.emit = (name, request) => {
+    if (name === 'pianoCalibrationCancel') cancelled.push(request.id);
+    else if (name === 'pianoCalibrationProbe') probes.push(request);
+    else calibration.reply(playback.device, { v: 1, id: request.id, ...info });
+  };
+  const { id } = await calibration.begin({ notes: [60] });
+  const pending = calibration.next({ id });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(probes.length, 1);
+  calibration.control({ id, paused: true });
+  assert.deepEqual(await pending, { paused: true });
+  assert.deepEqual(cancelled, [probes[0].id]);
+  assert.deepEqual(await calibration.next({ id }), { paused: true });
+  assert.ok(calibration.control({ id, paused: false }).retryAfterMs > 0);
+  calibration.nextProbeAt = 0;
+  const retry = calibration.next({ id });
+  calibration.reply(playback.device, { v: 1, id: probes[0].id, ...info, phases });
+  calibration.reply(playback.device, { v: 1, id: probes[1].id, ...info, phases });
+  const shot = await retry;
+  assert.equal(shot.velocity, probes[0].velocity);
+  calibration.control({ id, paused: true });
+  calibration.control({ id, paused: false });
+  calibration.nextProbeAt = 0;
+  const replay = calibration.next({ id });
+  calibration.reply(playback.device, { v: 1, id: probes[2].id, ...info, phases });
+  const next = await replay;
+  assert.equal(next.velocity, shot.velocity);
+  await assert.rejects(calibration.record({ id, token: shot.token, db: -40, pitchHz: 261.63 }), /no longer current/);
+  await assert.rejects(calibration.record({ id, token: next.token, db: -40, pitchHz: 277.18 }), /matching the target/);
+  assert.deepEqual(await calibration.record({ id, token: next.token, db: -40, pitchHz: 261.63 }), { done: false });
+  calibration.cancel();
+});
+
+test('bulk and targeted sweeps persist failures, recover repaired keys, and preserve unrelated lookups', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'piano-targeted-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'acoustic-calibration.json');
+  const playback = { device: { data: { acousticCalibration: 1 } } };
+  const calibration = new AcousticCalibration(playback, file);
+  const played = new Set();
+  playback.device.emit = (name, request) => {
+    if (name === 'pianoCalibrationProbe') played.add(request.note);
+    calibration.reply(playback.device, { v: 1, id: request.id, ...info, phases,
+      enabled: '0'.repeat(39) + '111' + '0'.repeat(46) });
+  };
+  async function sweep(notes, broken = null, microphone = 'test mic') {
+    played.clear();
+    const { id } = await calibration.begin({ notes, microphone });
+    let result;
+    for (let index = 0; index < 100 && !result?.done; index++) {
+      calibration.nextProbeAt = 0;
+      const shot = await calibration.next({ id });
+      result = await calibration.record({ id, token: shot.token, ...(shot.note === broken ?
+        { db: null, rejection: 'No clear piano pitch' } :
+        { db: -60 + shot.velocity / 4, pitchHz: 440 * 2 ** ((shot.note - 69) / 12) }) });
+    }
+    assert.ok(result?.done);
+    return result;
+  }
+  await assert.rejects(calibration.begin({ notes: [65] }), /enabled actuator/);
+  const first = await sweep([60, 61, 60], 61);
+  assert.deepEqual([...played], [60, 61]);
+  assert.deepEqual(first.applied, [60]);
+  assert.deepEqual(first.failed, [61]);
+  assert.equal(calibration.keyStatus(61).status, 'failed');
+  assert.equal(calibration.keyStatus(61).attempt.reason, 'No clear piano pitch');
+  assert.equal(calibration.keyStatus(62).status, 'untested');
+  const before = calibration.state.profile.keys[60];
+  const differentMic = await sweep([61], null, 'different mic');
+  assert.deepEqual(differentMic.applied, []);
+  assert.equal(calibration.keyStatus(61).status, 'measured');
+  const recovered = await sweep([61]);
+  assert.deepEqual([...played], [61]);
+  assert.deepEqual(recovered.applied, [61]);
+  assert.deepEqual(calibration.state.profile.keys[60], before);
+  const failedRetry = await sweep([61], 61);
+  assert.deepEqual(failedRetry.failed, [61]);
+  assert.equal(calibration.keyStatus(61).calibrated, true);
+  const restored = new AcousticCalibration(playback, file);
+  await restored.load();
+  assert.equal(restored.keyStatus(61).status, 'failed');
+  assert.deepEqual(restored.state.profile.keys[60], before);
+  await restored.limits({ note: 60, min: 40, max: 112 });
+  assert.equal(restored.keyStatus(60).status, 'stale');
+  assert.equal(restored.keyStatus(61).calibrated, true);
+  const packet = Buffer.from(restored.wireProfile(), 'hex');
+  assert.equal(packet[2 + 39 * 11 + 2], 255);
+  assert.notEqual(packet[2 + 40 * 11 + 2], 255);
+});
+
+test('individual microphone test returns diagnostics without changing a stored calibration', async () => {
+  const playback = { device: { data: { acousticCalibration: 1 } } };
+  const calibration = new AcousticCalibration(playback, null);
+  playback.device.emit = (name, request) => {
+    calibration.reply(playback.device, { v: 1, id: request.id, ...info, phases });
+  };
+  const { id } = await calibration.begin({ mode: 'test', notes: [60], velocity: 70 });
+  const shot = await calibration.next({ id });
+  const result = await calibration.record({ id, token: shot.token, db: -37, pitchHz: 261.8 });
+  assert.equal(result.testResult.velocity, 70);
+  assert.equal(result.testResult.pitchHz, 261.8);
+  assert.equal(calibration.run, null);
+  assert.equal(calibration.state.profile, null);
 });
