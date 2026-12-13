@@ -16,10 +16,10 @@ const appearanceKey = 'player-piano.appearance';
 export class AppComponent {
   private readonly document = inject(DOCUMENT);
   readonly appearance = signal<Appearance>('system');
-  readonly calibrationUrl = signal<string | null>(null);
+  readonly backendUrl = signal<string | null>(null);
 
   constructor() {
-    afterNextRender(() => this.calibrationUrl.set(serverUrl('http') + '/calibration'));
+    afterNextRender(() => this.backendUrl.set(serverUrl('http')));
     try {
       const saved = this.document.defaultView?.localStorage.getItem(appearanceKey);
       if (saved === 'light' || saved === 'dark') this.applyAppearance(saved);

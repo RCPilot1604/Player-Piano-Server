@@ -90,6 +90,8 @@ On `codex/local-free-play-test`, `npm --prefix server run dev:free-play` and `np
 
 The calibration navigation update on `branch-auto-calibration-fixed` passed all 23 server tests with `npm --prefix server test`. The production Angular build completed on Node.js 24.22.3 with the existing initial-bundle warning. The local browser followed **Calibration** from port 4200 to the disposable calibration backend on port 3000 and followed **Keyboard** back to the player. The shared buttons matched in computed color, gradient, border, corner radius, and minimum height.
 
+The **OTA Upload** link in both headers follows the registered ESP32 TCP peer address to HTTPS port 8443. On `branch-auto-calibration-fixed`, all 23 server tests passed. The HTTP integration verified an offline response, a redirect for the simulated connected ESP32, and that a forwarded-address header does not override the session's peer address. The Angular production build passed on Node.js 24.22.3 with its existing initial-bundle warning. This check used a simulated piano and performed no firmware upload.
+
 ## Bench procedure
 
 1. Claim the ESP32 through the firmware coordinator. Keep actuator power disconnected for the USB bench. Run `node server/test/bench-fixtures.js <output-directory>` and upload the three fixtures using a disposable library.

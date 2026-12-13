@@ -2,8 +2,9 @@
   <header class="masthead">
     <h1 class="masthead-title"><span class="brand-mark" aria-hidden="true"></span>Player Piano</h1>
     <div class="masthead-controls">
-      @if (calibrationUrl(); as url) {
-        <a class="masthead-button" [href]="url">Calibration</a>
+      @if (backendUrl(); as url) {
+        <a class="masthead-button" [href]="url + '/calibration'">Calibration</a>
+        <a class="masthead-button" [href]="url + '/api/calibration/ota'" target="_blank" rel="noopener noreferrer">OTA Upload</a>
       }
       <label class="appearance">
         <span>Appearance</span>

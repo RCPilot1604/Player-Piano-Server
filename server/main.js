@@ -3,8 +3,9 @@ require('reflect-metadata');
 const path = require('node:path');
 const { readFile } = require('node:fs/promises');
 const { createServer } = require('node:http');
-const { Module, Controller, Body, Param, Req, Get, Post, Delete, StreamableFile, NotFoundException, BadRequestException } =
-  require('@nestjs/common');
+const { isIP } = require('node:net');
+const { Module, Controller, Body, Param, Req, Res, Get, Post, Delete, StreamableFile, NotFoundException,
+  BadRequestException, ServiceUnavailableException } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const { Server } = require('socket.io');
 const multer = require('multer');
@@ -165,6 +166,18 @@ async function start({
     }
 
     dashboard() { return this.execute(() => calibration.dashboard()); }
+
+    ota(response) {
+      response.set('Cache-Control', 'no-store');
+      // The ESP32 connects directly to Socket.IO. Use its peer address, not forwarded headers.
+      const address = playback.device?.handshake.address?.replace(/^::ffff:(?=\d+\.)/i, '') ?? '';
+      const family = isIP(address);
+      if (!family || address.includes('%')) {
+        throw new ServiceUnavailableException('Connect the ESP32 to open its OTA upload page.');
+      }
+      const host = family === 6 ? '[' + address + ']' : address;
+      return response.redirect(302, 'https://' + host + ':8443/');
+    }
     control(body) { return this.execute(() => calibration.control(body)); }
     status(note) { return this.execute(() => calibration.status(Number(note))); }
     limits(body) { return this.execute(async () => { await calibration.limits(body); return { ok: true }; }); }
@@ -188,6 +201,7 @@ async function start({
     ['page', Get('calibration')],
     ['asset', Get('calibration/:name'), Param('name')],
     ['dashboard', Get('api/calibration/dashboard')],
+    ['ota', Get('api/calibration/ota'), Res()],
     ['status', Get('api/calibration/status/:note'), Param('note')],
     ['export', Get('api/calibration/export')],
     ...['limits', 'begin', 'next', 'sample', 'audition', 'control', 'stop'].map(name =>
