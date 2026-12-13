@@ -42,9 +42,11 @@ test('bounceback sweep brackets a mock mechanical failure and persists results',
   for (let shot = 0; shot < 40 && !result?.done; shot++) {
     calibration.nextProbeAt = 0;
     const { actualMs, token } = await calibration.next({ id });
-    result = await calibration.record({ id, token, heard: actualMs === 0 || actualMs >= 59 });
+    result = await calibration.record({ id, token, heard: actualMs === 0 || actualMs >= 59,
+      pitchHz: 277.18, pitchWarning: 'Pitch estimate differs (MIDI 61)' });
   }
   assert.equal(result.keyResult.outcome, 'bracketed');
+  assert.equal(result.keyResult.trials[0].pitchWarning, 'Pitch estimate differs (MIDI 61)');
   assert.ok(result.keyResult.fastestPassMs >= 59 && result.keyResult.fastestPassMs <= 61);
   assert.ok(result.keyResult.firstFailureMs >= 56 && result.keyResult.firstFailureMs < 59);
   const restored = new AcousticCalibration(playback, testFile);
@@ -167,8 +169,10 @@ test('pausing cancels the active device strike and retries the same shot with a 
   const next = await replay;
   assert.equal(next.velocity, shot.velocity);
   await assert.rejects(calibration.record({ id, token: shot.token, db: -40, pitchHz: 261.63 }), /no longer current/);
-  await assert.rejects(calibration.record({ id, token: next.token, db: -40, pitchHz: 277.18 }), /matching the target/);
-  assert.deepEqual(await calibration.record({ id, token: next.token, db: -40, pitchHz: 261.63 }), { done: false });
+  assert.deepEqual(await calibration.record({ id, token: next.token, db: -40, pitchHz: 277.18,
+    pitchWarning: 'Pitch estimate differs (MIDI 61)' }), { done: false });
+  assert.equal(calibration.run.key.samples[0].db, -40);
+  assert.equal(calibration.run.key.samples[0].pitchWarning, 'Pitch estimate differs (MIDI 61)');
   calibration.cancel();
 });
 
@@ -193,7 +197,7 @@ test('bulk and targeted sweeps persist failures, recover repaired keys, and pres
       const shot = await calibration.next({ id });
       result = await calibration.record({ id, token: shot.token, ...(shot.note === broken ?
         { db: null, rejection: 'No clear piano pitch' } :
-        { db: -60 + shot.velocity / 4, pitchHz: 440 * 2 ** ((shot.note - 69) / 12) }) });
+        { db: -60 + shot.velocity / 4 }) });
     }
     assert.ok(result?.done);
     return result;
@@ -237,9 +241,12 @@ test('individual microphone test returns diagnostics without changing a stored c
   };
   const { id } = await calibration.begin({ mode: 'test', notes: [60], velocity: 70 });
   const shot = await calibration.next({ id });
-  const result = await calibration.record({ id, token: shot.token, db: -37, pitchHz: 261.8 });
+  const result = await calibration.record({ id, token: shot.token, db: -37, pitchHz: 277.18,
+    pitchWarning: 'Pitch estimate differs (MIDI 61)' });
   assert.equal(result.testResult.velocity, 70);
-  assert.equal(result.testResult.pitchHz, 261.8);
+  assert.equal(result.testResult.db, -37);
+  assert.equal(result.testResult.pitchHz, 277.18);
+  assert.equal(result.testResult.pitchWarning, 'Pitch estimate differs (MIDI 61)');
   assert.equal(calibration.run, null);
   assert.equal(calibration.state.profile, null);
 });
