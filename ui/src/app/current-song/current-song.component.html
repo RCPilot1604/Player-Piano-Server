@@ -1,7 +1,13 @@
 <div class="track-heading">
   <div>
     <h2>{{ playback?.song?.title ?? 'Choose a song' }}</h2>
-    <p *ngIf="playback?.song as song; else chooseSong">{{ song.composer }}</p>
+    <p *ngIf="playback?.song as song; else chooseSong">
+      {{ song.composer }}
+      @if (song.catalog; as catalog) {
+        · {{ catalog.year }} · <a [href]="catalog.url" [title]="catalog.attribution">{{ catalog.dataset }}</a>
+        · <a [href]="catalog.licenseUrl">{{ catalog.license }}</a>
+      }
+    </p>
     <ng-template #chooseSong><p>Select a track from the <a href="#library-heading">song library</a>.</p></ng-template>
   </div>
   <div class="track-actions" *ngIf="playback">

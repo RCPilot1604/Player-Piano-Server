@@ -37,6 +37,11 @@ async function start({
   logger,
 } = {}) {
   const library = new Library(database, midiDirectory);
+  try {
+    await library.importMaestro();
+  } catch (error) {
+    if (logger !== false) console.warn('MAESTRO catalog import failed:', error.message);
+  }
   const socketHttp = createServer((request, response) => response.writeHead(404).end());
   const io = new Server(socketHttp, { cors: { origin } });
   const publish = () => {

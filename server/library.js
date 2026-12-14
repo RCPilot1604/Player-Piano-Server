@@ -3,6 +3,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { BadRequestException, NotFoundException } = require('@nestjs/common');
 const { readTimeline } = require('./midi');
+const { MAESTRO_VERSION, MAESTRO_ATTRIBUTION, readMaestro, maestroPath } = require('./maestro');
 
 const MAX_MIDI_BYTES = 2 * 1024 * 1024;
 
@@ -10,6 +11,7 @@ class Library {
   constructor(file, directory) {
     this.file = file;
     this.directory = directory;
+    this.maestro = path.join(path.dirname(file), 'catalog', MAESTRO_VERSION);
     this.pendingWrite = Promise.resolve();
   }
 
@@ -52,6 +54,38 @@ class Library {
     });
   }
 
+  async importMaestro() {
+    const entries = await readMaestro(this.maestro);
+    if (!entries.length) return;
+
+    const state = await this.read();
+    const seen = new Set(state.maestroImported);
+    if (entries.every(entry => seen.has(entry.file))) return;
+
+    await this.update(data => {
+      const imported = new Set(data.maestroImported);
+      if (!data.categories.some(category => category.name === 'Classical')) {
+        data.categories.push({ id: nextId(data.categories), name: 'Classical' });
+      }
+      let id = Math.max(data.nextSongId ?? 1, nextId(data.songs));
+      for (const { file, year, duration, title, composer } of entries) {
+        if (imported.has(file)) continue;
+        data.songs.push({
+          id,
+          title,
+          composer,
+          category: 'Classical',
+          midiPath: 'catalog/' + MAESTRO_VERSION + '/' + file,
+          catalog: { ...MAESTRO_ATTRIBUTION, file, year, duration },
+        });
+        imported.add(file);
+        id++;
+      }
+      data.maestroImported = [...imported];
+      data.nextSongId = id;
+    });
+  }
+
   async addSong(body, file) {
     const title = requiredText(body.title, 'Title');
     const composer = requiredText(body.composer, 'Composer');
@@ -71,7 +105,9 @@ class Library {
         if (!data.categories.some(entry => entry.name === category)) {
           throw new BadRequestException('Unknown category');
         }
-        const song = { id: nextId(data.songs), title, composer, category, midiPath: `./assets/midi/${fileName}` };
+        const id = Math.max(data.nextSongId ?? 1, nextId(data.songs));
+        const song = { id, title, composer, category, midiPath: `./assets/midi/${fileName}` };
+        data.nextSongId = id + 1;
         data.songs.push(song);
         return song;
       });
@@ -90,10 +126,12 @@ class Library {
     });
   }
 
-  async midi(song) {
+  async midi(song, { validateCatalog = true } = {}) {
     const name = path.posix.basename(song.midiPath.replaceAll('\\', '/'));
     if (!/\.midi?$/i.test(name) || name.includes(':')) throw new NotFoundException('MIDI file unavailable');
-    const handle = await fs.open(path.join(this.directory, name), 'r').catch(error => {
+    const catalogSong = song.catalog?.dataset === MAESTRO_ATTRIBUTION.dataset;
+    const target = catalogSong ? await maestroPath(this.maestro, song.catalog.file) : path.join(this.directory, name);
+    const handle = await fs.open(target, 'r').catch(error => {
       if (error.code === 'ENOENT') throw new NotFoundException('MIDI file unavailable');
       throw error;
     });
@@ -106,7 +144,15 @@ class Library {
         count += bytesRead;
       }
       if (count > MAX_MIDI_BYTES) throw new BadRequestException('MIDI file exceeds 2 MiB');
-      return buffer.subarray(0, count);
+      const bytes = buffer.subarray(0, count);
+      if (catalogSong && validateCatalog) {
+        try {
+          readTimeline(bytes);
+        } catch {
+          throw new BadRequestException('Catalog MIDI is invalid');
+        }
+      }
+      return bytes;
     } finally {
       await handle.close();
     }
@@ -115,7 +161,7 @@ class Library {
   async load(midiPath) {
     const song = (await this.read()).songs.find(item => item.midiPath === midiPath);
     if (!song) throw new NotFoundException('Unknown song');
-    return { song, ...readTimeline(await this.midi(song)) };
+    return { song, ...readTimeline(await this.midi(song, { validateCatalog: false })) };
   }
 }
 
