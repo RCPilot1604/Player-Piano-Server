@@ -35,11 +35,14 @@ test('variable waveform sweep changes surge and hold across velocity points', as
   assert.deepEqual(result.applied, [60]);
   const packet = calibration.wireWaveformProfile();
   assert.equal(packet.length, PROFILE_BYTES);
-  assert.equal(packet[3 + 39 * 52], 1);
+  assert.equal(packet[3 + 39 * 54], 1);
   assert.equal(calibration.keyStatus(60).status, 'calibrated');
   const points = calibration.state.waveformProfile.keys[60].points;
   assert.ok(new Set(points.map(point => point.surgePwm)).size > 1);
   assert.ok(new Set(points.map(point => point.holdPwm)).size > 1);
+  await calibration.limits({ note: 60, min: 10, max: 120 });
+  const bounded = calibration.wireWaveformProfile();
+  assert.deepEqual([...bounded.subarray(3 + 39 * 54 + 1, 3 + 39 * 54 + 3)], [10, 120]);
   assert.throws(() => encodeWaveformProfile({ keys: { 60: { points: Array.from({ length: 9 }, () =>
     ({ surgePwm: 255, surgeMs: 11, velocityPwm: 140, velocityMs: 50, holdPwm: 127 })) } } }),
   /Invalid waveform/);
@@ -59,6 +62,9 @@ test('bounceback waveform scan persists a separate bounded waveform', async t =>
     else if (name === 'pianoCalibrationWaveformBounce') calibration.reply(device, { ...common,
       intervalMs: request.intervalMs, phases: [[request.surgePwm, request.surgeMs, request.surgeMs],
         [request.velocityPwm, request.velocityMs, request.velocityMs]] });
+    else if (name === 'pianoCalibrationWaveformProbe') calibration.reply(device, { ...common,
+      phases: [[request.surgePwm, request.surgeMs, request.surgeMs],
+        [request.velocityPwm, request.velocityMs, request.velocityMs], [request.holdPwm, 300, 300]] });
   };
   const { id } = await calibration.begin({ mode: 'waveform-bounceback', notes: [60], velocity: 90 });
   let result;
@@ -71,6 +77,17 @@ test('bounceback waveform scan persists a separate bounded waveform', async t =>
   assert.equal(result?.done, true);
   assert.equal(result.keyResult.waveform.surgePwm, 179);
   assert.equal(calibration.state.waveformProfile.keys[60].bounce.surgeMs, 14);
+  assert.equal(calibration.keyStatus(60).calibrated, false);
   const packet = calibration.wireWaveformProfile();
-  assert.equal(packet[3 + 39 * 52 + 46], 1);
+  assert.equal(packet[3 + 39 * 54 + 48], 1);
+  const normal = await calibration.begin({ mode: 'waveform', microphone: 'test mic' });
+  let normalResult;
+  for (let index = 0; index < 220 && !normalResult?.done; index++) {
+    calibration.nextProbeAt = 0;
+    const shot = await calibration.next({ id: normal.id });
+    normalResult = await calibration.record({ id: normal.id, token: shot.token,
+      db: -50 + shot.waveform.velocityPwm / 5 + shot.waveform.velocityMs / 20 });
+  }
+  assert.equal(normalResult?.done, true);
+  assert.equal(calibration.state.waveformProfile.keys[60].bounce.surgeMs, 14);
 });

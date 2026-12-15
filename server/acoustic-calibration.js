@@ -276,7 +276,7 @@ class AcousticCalibration {
     return {
       connected, waveformCapable: this.playback.device?.data.waveformCalibration === 2,
       powered: device?.powered ?? null, busy: Boolean(this.run),
-      rangeDb: this.state.profile?.rangeDb ?? null,
+      rangeDb: this.state.waveformProfile?.rangeDb ?? this.state.profile?.rangeDb ?? null,
       keys: Array.from({ length: KEY_COUNT }, (_, index) => {
         const note = index + FIRST_NOTE;
         const key = this.keyStatus(note);
@@ -289,9 +289,10 @@ class AcousticCalibration {
 
   keyStatus(note) {
     const { profile, profileStale, staleKeys, limits, attempts, bounceback } = this.state;
-    const waveform = this.state.waveformProfile?.keys[note] ?? null;
+    const waveformKey = this.state.waveformProfile?.keys[note];
+    const waveform = waveformKey?.points ? waveformKey : null;
     const fit = waveform ?? profile?.keys[note] ?? null;
-    const stale = Boolean(fit && (profileStale || staleKeys?.[note]));
+    const stale = Boolean(fit && (waveform ? staleKeys?.[note] : profileStale || staleKeys?.[note]));
     const calibrated = Boolean(fit && !stale);
     const attempt = attempts?.[note] ?? null;
     const status = attempt?.outcome === 'failed' ? 'failed' : stale ? 'stale' :
@@ -347,7 +348,7 @@ class AcousticCalibration {
   wireWaveformProfile() {
     const profile = this.state.waveformProfile;
     if (!profile) return null;
-    return encodeWaveformProfile(profile);
+    return encodeWaveformProfile(profile, this.state.limits);
   }
 
   async begin({ microphone, characterize, mode = 'loudness', selectedNote, notes, velocity }) {
@@ -721,15 +722,19 @@ class AcousticCalibration {
         await this.save({ ...this.state, attempts });
         return { done: false, keyResult: key };
       }
-      const existing = run.targeted ? this.state.waveformProfile?.keys ?? {} : {};
-      const keys = { ...existing };
+      const previous = this.state.waveformProfile?.keys ?? {};
+      const keys = run.targeted ? { ...previous } : Object.fromEntries(Object.entries(previous)
+        .filter(([, entry]) => entry.bounce)
+        .map(([note, entry]) => [note, { bounce: entry.bounce }]));
       for (const entry of run.keys) {
-        if (entry.outcome === 'measured') keys[entry.note] = entry;
-        else delete keys[entry.note];
+        if (entry.outcome === 'measured') keys[entry.note] = { ...keys[entry.note], ...entry };
       }
-      const shared = sharedWaveformRange(Object.values(keys));
+      const acousticKeys = Object.values(keys).filter(entry => entry.candidates?.length &&
+        Number.isFinite(entry.low) && Number.isFinite(entry.high));
+      const shared = sharedWaveformRange(acousticKeys);
       const covered = new Set(shared.covered);
       for (const [note, entry] of Object.entries(keys)) {
+        if (!entry.candidates?.length) continue;
         const range = covered.has(Number(note)) ? shared.range : [entry.low, entry.high];
         const points = chooseWaveformPoints(entry.candidates, range);
         keys[note] = { ...entry, points, curve: points.map((point, index) => ({
@@ -744,7 +749,7 @@ class AcousticCalibration {
         waveformProfile: Object.keys(keys).length ? { keys, rangeDb: shared.range,
           microphone: run.microphone, pwm: run.pwm, measuredAt: new Date().toISOString() } : null,
         lastRun: { notes: run.notes, failed, applied, sharedRange: shared.range,
-          outsideSharedRange: Object.values(keys).filter(entry => entry.outsideSharedRange).map(entry => entry.note),
+          outsideSharedRange: acousticKeys.filter(entry => !covered.has(entry.note)).map(entry => entry.note),
           microphone: run.microphone, pwm: run.pwm, error: null } };
       await this.save(next);
       return { done: true, keyResult: attempts[key.note], failed, applied, rangeDb: shared.range,
