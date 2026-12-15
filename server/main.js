@@ -33,7 +33,7 @@ async function start({
   origin = process.env.PIANO_UI_ORIGIN ?? '*',
   database = process.env.PIANO_DB ?? path.join(__dirname, '..', 'db.json'),
   midiDirectory = process.env.PIANO_MIDI_DIR ?? path.join(__dirname, '..', 'assets', 'midi'),
-  calibrationFile = process.env.PIANO_CALIBRATION_FILE ?? path.join(path.dirname(database), 'acoustic-calibration.json'),
+  calibrationFile = process.env.PIANO_CALIBRATION_FILE ?? path.join(path.dirname(database), 'acoustic-calibration-var.json'),
   logger,
 } = {}) {
   const library = new Library(database, midiDirectory);

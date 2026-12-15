@@ -1,7 +1,8 @@
 const { mkdir, readFile, writeFile, rename, unlink } = require('node:fs/promises');
-const { dirname } = require('node:path');
+const { dirname, basename, join } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { encodeWaveformProfile } = require('./waveform-profile');
 
 const FIRST_NOTE = 21;
 const KEY_COUNT = 88;
@@ -18,6 +19,50 @@ const profileKey = (key, [low, high]) => ({
 });
 const isVelocity = value => Number.isInteger(value) && value >= 0 && value <= 127;
 const isNote = note => Number.isInteger(note) && note >= FIRST_NOTE && note < FIRST_NOTE + KEY_COUNT;
+const fixedSettings = [
+  { surgePwm: 255, surgeMs: 10, holdPwm: 127 },
+  { surgePwm: 204, surgeMs: 8, holdPwm: 96 },
+  { surgePwm: 153, surgeMs: 6, holdPwm: 64 },
+  { surgePwm: 102, surgeMs: 4, holdPwm: 32 },
+];
+const waveformVelocities = [0, 18, 35, 53, 70, 88, 105, 123, 140];
+const bounceWaveforms = [
+  { surgePwm: 255, surgeMs: 20, velocityPwm: 140, velocityMs: 10, holdPwm: 0 },
+  { surgePwm: 230, surgeMs: 18, velocityPwm: 126, velocityMs: 9, holdPwm: 0 },
+  { surgePwm: 204, surgeMs: 16, velocityPwm: 112, velocityMs: 8, holdPwm: 0 },
+  { surgePwm: 179, surgeMs: 14, velocityPwm: 98, velocityMs: 7, holdPwm: 0 },
+];
+
+function pairedCandidates(samples) {
+  const pairs = [];
+  for (let index = 0; index + 1 < samples.length; index += 2) {
+    const first = samples[index];
+    const second = samples[index + 1];
+    if (first.db === null || second.db === null || Math.abs(first.db - second.db) > 3) continue;
+    pairs.push({ waveform: first.waveform, db: (first.db + second.db) / 2 });
+  }
+  return pairs;
+}
+
+function chooseWaveformPoints(candidates, range) {
+  const sorted = [...candidates].sort((a, b) => a.db - b.db);
+  return Array.from({ length: KNOTS }, (_, index) => {
+    const target = range[0] + (range[1] - range[0]) * index / (KNOTS - 1);
+    return sorted.reduce((best, candidate) => Math.abs(candidate.db - target) < Math.abs(best.db - target)
+      ? candidate : best).waveform;
+  });
+}
+
+function sharedWaveformRange(keys) {
+  let winner = { count: 0, range: null, covered: [] };
+  for (const key of keys) {
+    for (const low of [key.low, key.high - 3]) {
+      const covered = keys.filter(entry => entry.low <= low && entry.high >= low + 3).map(entry => entry.note);
+      if (covered.length > winner.count) winner = { count: covered.length, range: [low, low + 3], covered };
+    }
+  }
+  return winner;
+}
 
 function fitCurve(samples) {
   const canonical = samples.filter(sample => sample.variant === 0);
@@ -97,7 +142,7 @@ class AcousticCalibration {
   constructor(playback, file) {
     this.playback = playback;
     this.file = file;
-    this.state = { version: VERSION, limits: {}, profile: null, lastRun: null };
+    this.state = { version: VERSION, limits: {}, profile: null, waveformProfile: null, lastRun: null };
     this.pending = null;
     this.run = null;
     this.requestId = 0;
@@ -107,7 +152,16 @@ class AcousticCalibration {
 
   async load() {
     try {
-      const state = JSON.parse(await readFile(this.file, 'utf8'));
+      let contents;
+      try {
+        contents = await readFile(this.file, 'utf8');
+      } catch (error) {
+        if (error.code !== 'ENOENT' || !/^acoustic-calibration-(fixed|var)\.json$/.test(basename(this.file))) {
+          throw error;
+        }
+        contents = await readFile(join(dirname(this.file), 'acoustic-calibration.json'), 'utf8');
+      }
+      const state = JSON.parse(contents);
       if (state.version !== VERSION || !state.limits || typeof state.limits !== 'object') {
         throw new Error('Unsupported acoustic calibration file');
       }
@@ -220,20 +274,23 @@ class AcousticCalibration {
       ? await this.request('pianoCalibrationInfo').catch(() => null) : null;
     if (device && /^[01]{88}$/.test(device.enabled)) this.enabled = device.enabled;
     return {
-      connected, powered: device?.powered ?? null, busy: Boolean(this.run),
+      connected, waveformCapable: this.playback.device?.data.waveformCalibration === 2,
+      powered: device?.powered ?? null, busy: Boolean(this.run),
       rangeDb: this.state.profile?.rangeDb ?? null,
       keys: Array.from({ length: KEY_COUNT }, (_, index) => {
         const note = index + FIRST_NOTE;
         const key = this.keyStatus(note);
         return { note, enabled: connected && this.enabled ? this.enabled[index] === '1' : null,
-          status: key.status, active: key.calibrated };
+          status: key.status, active: key.calibrated,
+          ...(this.state.waveformProfile?.keys[note]?.outsideSharedRange ? { outsideSharedRange: true } : {}) };
       }),
     };
   }
 
   keyStatus(note) {
     const { profile, profileStale, staleKeys, limits, attempts, bounceback } = this.state;
-    const fit = profile?.keys[note] ?? null;
+    const waveform = this.state.waveformProfile?.keys[note] ?? null;
+    const fit = waveform ?? profile?.keys[note] ?? null;
     const stale = Boolean(fit && (profileStale || staleKeys?.[note]));
     const calibrated = Boolean(fit && !stale);
     const attempt = attempts?.[note] ?? null;
@@ -241,8 +298,10 @@ class AcousticCalibration {
       attempt?.outcome === 'measured' ? 'measured' : calibrated ? 'calibrated' : 'untested';
     return {
       limits: limits[note] ?? null, calibrated, stale, fit, attempt, status,
-      bounceback: bounceback?.[note] ?? null, rangeDb: profile?.rangeDb ?? null,
-      profileInfo: fit ? { measuredAt: fit.measuredAt ?? profile.measuredAt, microphone: profile.microphone, pwm: profile.pwm } : null,
+      bounceback: bounceback?.[note] ?? null, rangeDb: this.state.waveformProfile?.rangeDb ?? profile?.rangeDb ?? null,
+      profileInfo: fit ? { measuredAt: fit.measuredAt ?? this.state.waveformProfile?.measuredAt ?? profile?.measuredAt,
+        microphone: this.state.waveformProfile?.microphone ?? profile?.microphone,
+        pwm: this.state.waveformProfile?.pwm ?? profile?.pwm } : null,
     };
   }
 
@@ -285,13 +344,25 @@ class AcousticCalibration {
     return packet.toString('hex');
   }
 
+  wireWaveformProfile() {
+    const profile = this.state.waveformProfile;
+    if (!profile) return null;
+    return encodeWaveformProfile(profile);
+  }
+
   async begin({ microphone, characterize, mode = 'loudness', selectedNote, notes, velocity }) {
     if (this.playback.freePlayKeys?.size) throw new Error('Release free-play keys before calibration');
-    if (this.playback.session || this.run || this.pending || this.saving) {
+    if (this.playback.session || this.playback.preparing || this.run || this.pending || this.saving) {
       throw new Error('Pause playback and wait for other calibration requests to finish');
     }
-    if (!['loudness', 'bounceback', 'test'].includes(mode)) throw new Error('Unknown calibration mode');
-    const bounce = mode === 'bounceback';
+    if (!['loudness', 'bounceback', 'test', 'waveform', 'waveform-bounceback'].includes(mode)) {
+      throw new Error('Unknown calibration mode');
+    }
+    if ((mode === 'waveform' || mode === 'waveform-bounceback') &&
+        this.playback.device?.data.waveformCalibration !== 2) {
+      throw new Error('Waveform calibration requires updated piano firmware');
+    }
+    const bounce = mode === 'bounceback' || mode === 'waveform-bounceback';
     const test = mode === 'test';
     if ((bounce || test) && !isVelocity(velocity)) throw new Error('Choose a valid test velocity');
     if (notes === undefined && (test || (bounce && selectedNote !== null))) notes = [selectedNote];
@@ -299,7 +370,8 @@ class AcousticCalibration {
         !notes.every(isNote) || (test && notes.length !== 1))) {
       throw new Error('Choose valid MIDI notes from 21 to 108');
     }
-    const run = { id: randomUUID(), keys: [], todo: [], bounce, test, velocity,
+    const run = { id: randomUUID(), keys: [], todo: [], bounce, test, waveform: mode === 'waveform',
+      waveformBounce: mode === 'waveform-bounceback', velocity,
       targeted: notes !== undefined, paused: false, sequence: 0, microphone: String(microphone ?? '').slice(0, 160),
       characterize: characterize === true };
     this.run = run;
@@ -338,6 +410,7 @@ class AcousticCalibration {
 
   async next({ id }) {
     const run = this.getRun(id);
+    if (run.waveform) return this.nextWaveform(run);
     if (run.paused) return { paused: true };
     if (run.measuring || run.shot || run.recording) throw new Error('Finish the current measurement first');
     const retryAfterMs = Math.ceil(this.nextProbeAt - performance.now());
@@ -348,10 +421,15 @@ class AcousticCalibration {
       const note = run.notes[run.keys.length];
       let shot;
       if (run.bounce) {
-        run.key ??= { note, intervalMs: 0, trials: [], fastestPassMs: null, firstFailureMs: null };
+        run.key ??= { note, intervalMs: 0, trials: [], fastestPassMs: null, firstFailureMs: null,
+          ...(run.waveformBounce ? { stage: 'scan', candidateIndex: 0, candidates: bounceWaveforms,
+            passedCandidates: [] } : {}) };
         const requestedMs = run.key.intervalMs;
-        const reply = await this.strike(note, run.velocity, 0, requestedMs);
-        shot = { requestedMs, actualMs: reply.intervalMs, phases: reply.phases };
+        const waveform = run.waveformBounce ? run.key.stage === 'scan'
+          ? run.key.candidates[run.key.candidateIndex] : run.key.waveform : null;
+        const reply = await this.strike(note, run.velocity, 0, requestedMs, waveform);
+        shot = { requestedMs, actualMs: reply.intervalMs, phases: reply.phases,
+          ...(waveform ? { waveform } : {}) };
         this.checkPwm(run, reply);
       } else {
         if (!run.test && !run.key) {
@@ -391,14 +469,16 @@ class AcousticCalibration {
     }
   }
 
-  async strike(note, velocity, variant = 0, intervalMs) {
+  async strike(note, velocity, variant = 0, intervalMs, waveform = null) {
     if (this.playback.session || !isNote(note) || !isVelocity(velocity)) {
       throw new Error('Pause playback and select a valid note and velocity');
     }
     const now = performance.now();
     if (now < this.nextProbeAt) throw new Error('Wait for the previous note to release');
     this.nextProbeAt = now + PROBE_INTERVAL_MS;
-    return intervalMs === undefined
+    return waveform && intervalMs !== undefined
+      ? this.request('pianoCalibrationWaveformBounce', { note, velocity, intervalMs, ...waveform })
+      : intervalMs === undefined
       ? this.request('pianoCalibrationProbe', { note, velocity, variant })
       : this.request('pianoCalibrationBounce', { note, velocity, intervalMs });
   }
@@ -412,12 +492,16 @@ class AcousticCalibration {
 
   async record({ id, token, db, rejection, heard, pitchHz, pitchWarning }) {
     const run = this.getRun(id);
+    if (run.waveform) return this.recordWaveform(run, { token, db, rejection, pitchHz, pitchWarning });
     if (run.paused) return { paused: true };
     if (!run.shot || run.shot.token !== token) throw new Error('This measurement is no longer current');
     const pitch = {
       ...(Number.isFinite(pitchHz) && pitchHz >= 20 && pitchHz <= 5000 ? { pitchHz } : {}),
       ...(pitchWarning ? { pitchWarning: String(pitchWarning).slice(0, 120) } : {}),
     };
+    if (run.waveformBounce && run.key.stage === 'scan') {
+      return this.recordWaveformBounceScan(run, heard, pitch, rejection);
+    }
     if (run.bounce) return this.recordBounce(run, heard, pitch, rejection);
     if (!(db === null || (Number.isFinite(db) && db >= -120 && db <= 10))) {
       throw new Error('Invalid acoustic measurement');
@@ -542,6 +626,158 @@ class AcousticCalibration {
     return { done: true, keyResult: attempts[key.note], failed, applied, error, rangeDb: next.profile?.rangeDb };
   }
 
+  async nextWaveform(run) {
+    if (run.paused) return { paused: true };
+    if (run.measuring || run.shot || run.recording) throw new Error('Finish the current measurement first');
+    const retryAfterMs = Math.ceil(this.nextProbeAt - performance.now());
+    if (retryAfterMs > 0) return { retryAfterMs };
+    run.measuring = true;
+    this.renew(run);
+    try {
+      const note = run.notes[run.keys.length];
+      if (!run.key) {
+        run.key = { note, stage: 'setup', samples: [] };
+        run.todo = fixedSettings.flatMap(fixed => [
+          { velocity: 0, waveform: { ...fixed, velocityPwm: 0, velocityMs: 1 } },
+          { velocity: 127, waveform: { ...fixed, velocityPwm: 140, velocityMs: 50 } },
+        ]).flatMap(candidate => [candidate, candidate]);
+      }
+      const command = run.todo[0];
+      const waveform = command.waveform;
+      const now = performance.now();
+      if (now < this.nextProbeAt) return { retryAfterMs: Math.ceil(this.nextProbeAt - now) };
+      this.nextProbeAt = now + PROBE_INTERVAL_MS;
+      const reply = await this.request('pianoCalibrationWaveformProbe', { note, velocity: command.velocity, ...waveform });
+      this.checkPwm(run, reply);
+      if (this.run !== run) throw new Error('Calibration cancelled');
+      if (run.paused) return { paused: true };
+      run.shot = { ...command, phases: reply.phases, token: ++run.sequence };
+      return { note, index: run.keys.length + 1, total: run.notes.length, ...run.shot };
+    } catch (error) {
+      if (this.run === run && run.paused) return { paused: true };
+      if (this.run === run) this.cancel();
+      throw error;
+    } finally {
+      run.measuring = false;
+    }
+  }
+
+  async recordWaveform(run, { token, db, rejection, pitchHz, pitchWarning }) {
+    if (run.paused) return { paused: true };
+    if (!run.shot || run.shot.token !== token) throw new Error('This measurement is no longer current');
+    if (!(db === null || (Number.isFinite(db) && db >= -120 && db <= 10))) {
+      throw new Error('Invalid acoustic measurement');
+    }
+    const { token: _, ...shot } = run.shot;
+    run.key.samples.push({ ...shot, db, ...(db === null ? { rejection: String(rejection ?? '').slice(0, 120) } : {}),
+      ...(Number.isFinite(pitchHz) ? { pitchHz } : {}),
+      ...(pitchWarning ? { pitchWarning: String(pitchWarning).slice(0, 120) } : {}) });
+    run.shot = null;
+    run.todo.shift();
+    this.renew(run);
+    if (run.todo.length) return { done: false };
+    const key = run.key;
+    if (key.stage === 'setup') {
+      const pairs = pairedCandidates(key.samples);
+      const usableSettings = [];
+      for (const fixed of fixedSettings) {
+        const low = pairs.find(point => point.waveform.surgePwm === fixed.surgePwm &&
+          point.waveform.velocityPwm === 0);
+        const high = pairs.find(point => point.waveform.surgePwm === fixed.surgePwm &&
+          point.waveform.velocityPwm === 140);
+        if (low || high) usableSettings.push(fixed);
+      }
+      if (!usableSettings.length) return this.completeWaveformKey(run, [],
+        'No repeatable surge and hold setting was detected');
+      key.fixedOptions = usableSettings;
+      key.stage = 'curve';
+      key.setupCount = key.samples.length;
+      run.todo = usableSettings.flatMap(fixed => waveformVelocities.flatMap(velocityPwm =>
+        [1, 50].map(velocityMs => ({
+          velocity: Math.round(velocityPwm * 127 / 140),
+          waveform: { ...fixed, velocityPwm, velocityMs },
+        })))).flatMap(candidate => [candidate, candidate]);
+      return { done: false };
+    }
+    const candidates = pairedCandidates(key.samples);
+    const levels = candidates.map(point => point.db);
+    const range = levels.length ? [Math.min(...levels), Math.max(...levels)] : null;
+    return this.completeWaveformKey(run, candidates, !range || candidates.length < 3 || range[1] - range[0] < 3
+      ? 'Fewer than three repeatable waveforms or less than 3 dB of dynamic range' : null);
+  }
+
+  async completeWaveformKey(run, candidates, reason) {
+    const key = { ...run.key, candidates, low: candidates.length ? Math.min(...candidates.map(x => x.db)) : null,
+      high: candidates.length ? Math.max(...candidates.map(x => x.db)) : null,
+      measuredAt: new Date().toISOString(), microphone: run.microphone, pwm: run.pwm,
+      outcome: reason ? 'failed' : 'measured', reason };
+    run.keys.push(key);
+    run.key = null;
+    const attempts = { ...this.state.attempts, [key.note]: key };
+    const done = run.keys.length === run.notes.length;
+    run.recording = true;
+    try {
+      if (!done) {
+        await this.save({ ...this.state, attempts });
+        return { done: false, keyResult: key };
+      }
+      const existing = run.targeted ? this.state.waveformProfile?.keys ?? {} : {};
+      const keys = { ...existing };
+      for (const entry of run.keys) {
+        if (entry.outcome === 'measured') keys[entry.note] = entry;
+        else delete keys[entry.note];
+      }
+      const shared = sharedWaveformRange(Object.values(keys));
+      const covered = new Set(shared.covered);
+      for (const [note, entry] of Object.entries(keys)) {
+        const range = covered.has(Number(note)) ? shared.range : [entry.low, entry.high];
+        const points = chooseWaveformPoints(entry.candidates, range);
+        keys[note] = { ...entry, points, curve: points.map((point, index) => ({
+          velocity: Math.round(index * 127 / (KNOTS - 1)),
+          db: range[0] + (range[1] - range[0]) * index / (KNOTS - 1),
+        })), outsideSharedRange: !covered.has(Number(note)), outcome: 'calibrated' };
+      }
+      const applied = run.keys.filter(entry => entry.outcome === 'measured').map(entry => entry.note);
+      for (const note of applied) attempts[note] = keys[note];
+      const failed = run.keys.filter(entry => entry.outcome === 'failed').map(entry => entry.note);
+      const next = { ...this.state, attempts,
+        waveformProfile: Object.keys(keys).length ? { keys, rangeDb: shared.range,
+          microphone: run.microphone, pwm: run.pwm, measuredAt: new Date().toISOString() } : null,
+        lastRun: { notes: run.notes, failed, applied, sharedRange: shared.range,
+          outsideSharedRange: Object.values(keys).filter(entry => entry.outsideSharedRange).map(entry => entry.note),
+          microphone: run.microphone, pwm: run.pwm, error: null } };
+      await this.save(next);
+      return { done: true, keyResult: attempts[key.note], failed, applied, rangeDb: shared.range,
+        outsideSharedRange: next.lastRun.outsideSharedRange };
+    } finally {
+      run.recording = false;
+      if (done && this.run === run) this.clearRun();
+    }
+  }
+
+  recordWaveformBounceScan(run, heard, pitch, rejection) {
+    if (!run.shot || ![true, false, null].includes(heard)) throw new Error('Invalid bounceback measurement');
+    const key = run.key;
+    key.trials.push({ ...run.shot, candidateIndex: key.candidateIndex, heard, ...pitch,
+      ...(heard === null && rejection ? { rejection: String(rejection).slice(0, 120) } : {}) });
+    run.shot = null;
+    this.renew(run);
+    const trials = key.trials.filter(trial => trial.candidateIndex === key.candidateIndex);
+    const passes = trials.filter(trial => trial.heard === true).length;
+    const failures = trials.filter(trial => trial.heard === false).length;
+    if (passes < 2 && failures < 2 && trials.length < 3) return { done: false };
+    if (passes >= 2) key.passedCandidates.push(key.candidateIndex);
+    key.candidateIndex++;
+    if (key.candidateIndex < key.candidates.length) return { done: false };
+    key.stage = 'interval';
+    key.candidateIndex = key.passedCandidates.at(-1) ?? 0;
+    key.waveform = key.candidates[key.candidateIndex];
+    key.intervalMs = 0;
+    key.trials = [];
+    run.minimumBounceMs = key.waveform.surgeMs + key.waveform.velocityMs + 3;
+    return { done: false };
+  }
+
   async recordBounce(run, heard, pitch, rejection) {
     if (!run.shot || ![true, false, null].includes(heard)) throw new Error('Invalid bounceback measurement');
     const key = run.key;
@@ -587,8 +823,17 @@ class AcousticCalibration {
     run.key = null;
     if (run.keys.length < run.notes.length) return { done: false, keyResult };
     const bounceback = { ...this.state.bounceback, ...Object.fromEntries(run.keys.map(entry => [entry.note, entry])) };
+    let waveformProfile = this.state.waveformProfile;
+    if (run.waveformBounce) {
+      const keys = { ...waveformProfile?.keys };
+      for (const entry of run.keys) {
+        if (!['bracketed', 'floor-reached'].includes(entry.outcome)) continue;
+        keys[entry.note] = { ...keys[entry.note], bounce: entry.waveform };
+      }
+      waveformProfile = { ...waveformProfile, keys };
+    }
     try {
-      await this.save({ ...this.state, bounceback });
+      await this.save({ ...this.state, bounceback, waveformProfile });
     } finally {
       if (this.run === run) this.clearRun();
     }

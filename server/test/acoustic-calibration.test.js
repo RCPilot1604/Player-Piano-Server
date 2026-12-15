@@ -130,7 +130,7 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   assert.equal((await post('stop', { id: run.id })).ok, true);
   const audition = await post('audition', { note: 60, velocity: 70 });
   assert.deepEqual((await audition.json()).phases, phases);
-  const stored = new AcousticCalibration({}, path.join(directory, 'acoustic-calibration.json'));
+  const stored = new AcousticCalibration({}, path.join(directory, 'acoustic-calibration-var.json'));
   await stored.load();
   const wire = Buffer.from(stored.wireProfile(), 'hex');
   assert.deepEqual([...wire.subarray(2 + 39 * 11, 2 + 39 * 11 + 3)], [30, 110, 255]);

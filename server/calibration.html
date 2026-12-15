@@ -104,6 +104,10 @@
             <button class="primary" id="key-start">Calibrate C4</button>
             <button id="start">Run full calibration</button>
           </div>
+          <div class="actions">
+            <button id="waveform-key">Calibrate selected key variable waveform</button>
+            <button id="waveform-all">Calibrate all variable waveforms</button>
+          </div>
         </section>
         <section class="panel" aria-labelledby="tests-title">
           <h2 id="tests-title">Key tests</h2>
@@ -119,6 +123,7 @@
             <p>Measure the shortest repeatable interval between two strikes at the velocity above.</p>
             <label class="check"><input type="checkbox" id="bounce-all"> Test all enabled keys</label>
             <button id="bounce-start">Test bounceback</button>
+            <button id="waveform-bounce-start">Calibrate bounceback waveform</button>
           </details>
         </section>
         <section class="panel" aria-labelledby="limits-title">
@@ -145,7 +150,7 @@
       <div class="actions">
         <button id="pause" disabled>Pause</button>
         <button id="stop" disabled>Stop</button>
-        <a href="/api/calibration/export" download="acoustic-calibration.json">Download measurements</a>
+        <a href="/api/calibration/export" download="acoustic-calibration-var.json">Download measurements</a>
       </div>
     </footer>
   </main>
