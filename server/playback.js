@@ -2,6 +2,44 @@ const { performance } = require('node:perf_hooks');
 const { randomUUID } = require('node:crypto');
 const { tilesFromSchedule } = require('./visualization');
 
+function profileCrc(packet) {
+  let crc = 0xffffffff;
+  for (const byte of packet) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function profileFrame(device, id, name, fields, expected, ready = false) {
+  return new Promise((resolve, reject) => {
+    const finish = error => {
+      clearTimeout(timeout);
+      device.off('deviceProfile', reply);
+      error ? reject(error) : resolve();
+    };
+    const reply = message => {
+      if (message?.v !== 1 || message.id !== id) return;
+      if (message.error || message.next !== expected || Boolean(message.ready) !== ready) {
+        finish(new Error(message.error || 'Piano rejected waveform profile transfer'));
+      } else finish();
+    };
+    const timeout = setTimeout(() => finish(new Error('Piano did not acknowledge waveform profile')), 2500);
+    device.on('deviceProfile', reply);
+    device.emit(name, { v: 1, id, ...fields });
+  });
+}
+
+async function sendWaveformProfile(device, id, packet) {
+  await profileFrame(device, id, 'pianoProfileBegin',
+    { bytes: packet.length, crc32: profileCrc(packet) }, 0);
+  for (let offset = 0; offset < packet.length; offset += 192) {
+    const part = packet.subarray(offset, offset + 192);
+    await profileFrame(device, id, 'pianoProfileChunk', { offset, hex: part.toString('hex') }, offset + part.length);
+  }
+  await profileFrame(device, id, 'pianoProfileCommit', {}, packet.length, true);
+}
+
 const VERSION = 1;
 const MIN_PREBUFFER_US = 500_000; // Minimum required by protocol v1 firmware.
 const STARTUP_BUFFER_US = 1_500_000;
@@ -21,6 +59,7 @@ class Playback {
     this.device = null;
     this.score = null;
     this.session = null;
+    this.preparing = null;
     this.loadRequest = 0;
     this.loadingPath = null;
     this.nextId = 0;
@@ -126,12 +165,15 @@ class Playback {
   }
 
   play(clientPlayEpochUs) {
-    if (this.session) return;
+    if (this.session || this.preparing) return;
     if (!this.score) throw new Error('Select a song first');
     if (!this.device) throw new Error('Piano is disconnected');
     const calibration = this.acousticCalibration;
     if (calibration?.run || calibration?.pending?.probe) throw new Error('Finish piano calibration before starting playback');
     const acousticProfile = calibration?.capable() ? calibration.wireProfile() : undefined;
+    const device = this.device;
+    const waveformPacket = device.data?.waveformCalibration === 2
+      ? calibration?.wireWaveformProfile?.() : null;
     if (this.positionUs >= this.score.durationUs) this.positionUs = 0;
     const nextEvent = this.score.events.findIndex(event => event[0] >= this.positionUs);
     const eventIndex = nextEvent === -1 ? this.score.events.length : nextEvent;
@@ -139,10 +181,12 @@ class Playback {
     if (this.capacityThrough(eventIndex) < minimumThrough) {
       throw new Error('This passage has too many notes to prebuffer on the piano');
     }
-    const now = this.clock();
+    const id = ++this.nextId;
+    const startSession = () => {
+      const now = this.clock();
     if (process.env.PIANO_TRACE === '1') {
       console.log(JSON.stringify({
-        event: 'play', id: this.nextId + 1, serverUs: Math.round(now * 1000),
+        event: 'play', id, serverUs: Math.round(now * 1000),
         serverEpochUs: Math.round((performance.timeOrigin + now) * 1000),
         clientPlayEpochUs: Number.isSafeInteger(clientPlayEpochUs) ? clientPlayEpochUs : null,
       }));
@@ -150,7 +194,7 @@ class Playback {
     this.error = null;
     this.releaseFreePlay();
     this.session = {
-      id: ++this.nextId,
+      id,
       startUs: this.positionUs,
       state: 'buffering',
       sequence: 0,
@@ -163,14 +207,24 @@ class Playback {
     this.visualizationEpoch++;
     this.send('pianoPrepare', {
       positionUs: this.positionUs, durationUs: this.score.durationUs, volume: this.volume,
-      ...(acousticProfile ? { acousticProfile } : {}),
+      ...(waveformPacket ? { waveformProfile: true } : acousticProfile ? { acousticProfile } : {}),
     });
     this.fill(this.positionUs + STARTUP_BUFFER_US, 0);
     this.send('pianoArm');
-    this.publish();
+      this.publish();
+    };
+    if (!waveformPacket) return startSession();
+    const preparing = { id };
+    this.preparing = preparing;
+    return sendWaveformProfile(device, id, waveformPacket).then(() => {
+      if (this.preparing === preparing && this.device === device) startSession();
+    }).finally(() => {
+      if (this.preparing === preparing) this.preparing = null;
+    });
   }
 
   stop(error = null, positionUs = this.position()) {
+    this.preparing = null;
     if (this.session) {
       this.positionUs = positionUs;
       this.send('pianoStop');
@@ -184,14 +238,14 @@ class Playback {
     this.publish();
   }
 
-  seek(value) {
+  async seek(value) {
     const percent = percentage(value);
     if (!this.score) return;
     const wasPlaying = this.session !== null;
     this.stop();
     this.positionUs = Math.floor(this.score.durationUs * percent / 100);
     this.visualizationEpoch++;
-    if (wasPlaying && percent < 100) this.play();
+    if (wasPlaying && percent < 100) await this.play();
     else this.publish();
   }
 

@@ -68,6 +68,7 @@ async function start({
         return;
       }
       socket.data.acousticCalibration = data.acousticCalibration;
+      socket.data.waveformCalibration = data.waveformCalibration;
       socket.leave('browser');
       socket.emit('deviceWelcome', { v: VERSION });
     });
