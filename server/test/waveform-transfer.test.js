@@ -32,7 +32,7 @@ function fixture(rejectChunk = false, dropFirstChunk = false) {
   playback.acousticCalibration = { capable: () => true, wireProfile: () => undefined,
     wireWaveformProfile: () => packet };
   playback.attach(device);
-  return { playback, sent, packet };
+  return { playback, device, sent, packet };
 }
 
 test('profile transfer finishes before playback preparation', async () => {
@@ -63,4 +63,42 @@ test('retries a lost profile chunk acknowledgement without changing the chunk', 
   assert.equal(first[0].id, first[1].id);
   assert.equal(first[0].hex, first[1].hex);
   assert.ok(sent.some(item => item.name === 'pianoPrepare'));
+});
+
+test('restarts a waveform transfer after the piano reconnects', async () => {
+  const { playback, device, sent, packet } = fixture();
+  const originalEmit = device.emit;
+  let dropped = false;
+  const replacement = new EventEmitter();
+  replacement.data = { waveformCalibration: 2 };
+  const replacementEmit = replacement.emit.bind(replacement);
+  replacement.emit = (name, fields) => {
+    sent.push({ name, ...fields });
+    if (name.startsWith('pianoProfile')) queueMicrotask(() => replacementEmit('deviceProfile', {
+      v: 1, id: fields.id,
+      next: name === 'pianoProfileBegin' ? 0 : name === 'pianoProfileChunk'
+        ? fields.offset + fields.hex.length / 2 : packet.length,
+      ready: name === 'pianoProfileCommit',
+    }));
+    return true;
+  };
+  device.emit = (name, fields) => {
+    if (name === 'pianoProfileBegin' && !dropped) {
+      dropped = true;
+      sent.push({ name, ...fields });
+      queueMicrotask(() => {
+        playback.detach(device);
+        EventEmitter.prototype.emit.call(device, 'disconnect');
+        playback.attach(replacement);
+      });
+      return true;
+    }
+    return originalEmit(name, fields);
+  };
+  await playback.load('test.mid');
+  await playback.play();
+  assert.equal(sent.filter(item => item.name === 'pianoProfileBegin').length, 2);
+  assert.ok(sent.some(item => item.name === 'pianoProfileCommit'));
+  assert.ok(sent.some(item => item.name === 'pianoPrepare'));
+  assert.equal(playback.device, replacement);
 });

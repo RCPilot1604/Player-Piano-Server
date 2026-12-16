@@ -59,9 +59,9 @@ const STARTUP_BUFFER_US = 1_500_000;
 const TARGET_US = 2_000_000;
 const REFILL_STEP_US = 250_000;
 const BATCH_SIZE = 32;
-const DEVICE_TIMEOUT_MS = 1_500;
+const DEVICE_TIMEOUT_MS = 2_500;
 const HEARTBEAT_MS = 250;
-const MAX_UNCONFIRMED_ADVANCE_US = 500_000;
+const MAX_UNCONFIRMED_ADVANCE_US = 1_000_000;
 const DEVICE_QUEUE_CAPACITY = 1024;
 
 class Playback {
@@ -70,6 +70,7 @@ class Playback {
     this.publish = publish;
     this.clock = clock;
     this.device = null;
+    this.deviceWaiters = new Set();
     this.score = null;
     this.session = null;
     this.preparing = null;
@@ -122,21 +123,41 @@ class Playback {
   }
 
   attach(socket, freePlaySupported = false) {
-    if (this.device && this.device !== socket) return false;
+    const previous = this.device;
+    if (previous && previous !== socket && this.session) this.stop('Piano connection changed');
     this.device = socket;
     this.freePlaySupported = freePlaySupported;
     this.error = null;
+    if (previous && previous !== socket) previous.disconnect?.();
+    for (const ready of this.deviceWaiters) ready(socket);
     this.publish();
     return true;
   }
 
   detach(socket) {
     if (this.device !== socket) return;
-    this.stop('Piano disconnected');
+    if (!this.preparing) this.stop('Piano disconnected');
     this.device = null;
     this.freePlaySupported = false;
     this.freePlayKeys.clear();
     this.publish();
+  }
+
+  waitForDevice(timeoutMs = 10_000) {
+    if (this.device) return Promise.resolve(this.device);
+    return new Promise((resolve, reject) => {
+      let timeout;
+      const ready = device => {
+        clearTimeout(timeout);
+        this.deviceWaiters.delete(ready);
+        resolve(device);
+      };
+      this.deviceWaiters.add(ready);
+      timeout = setTimeout(() => {
+        this.deviceWaiters.delete(ready);
+        reject(new Error('Piano did not reconnect during waveform transfer'));
+      }, timeoutMs);
+    });
   }
 
   async load(midiPath) {
@@ -184,8 +205,7 @@ class Playback {
     const calibration = this.acousticCalibration;
     if (calibration?.run || calibration?.pending?.probe) throw new Error('Finish piano calibration before starting playback');
     const acousticProfile = calibration?.capable() ? calibration.wireProfile() : undefined;
-    const device = this.device;
-    const waveformPacket = device.data?.waveformCalibration === 2
+    const waveformPacket = this.device.data?.waveformCalibration === 2
       ? calibration?.wireWaveformProfile?.() : null;
     if (this.positionUs >= this.score.durationUs) this.positionUs = 0;
     const nextEvent = this.score.events.findIndex(event => event[0] >= this.positionUs);
@@ -229,14 +249,34 @@ class Playback {
     if (!waveformPacket) return startSession();
     const preparing = { id };
     this.preparing = preparing;
-    return sendWaveformProfile(device, id, waveformPacket).then(() => {
-      if (this.preparing === preparing && this.device === device) startSession();
-    }).finally(() => {
+    const transfer = async () => {
+      for (let attempt = 0; attempt < 3 && this.preparing === preparing; attempt++) {
+        const device = await this.waitForDevice();
+        if (this.preparing !== preparing) return;
+        if (device.data?.waveformCalibration !== 2)
+          throw new Error('Reconnected piano does not support waveform playback');
+        try {
+          await sendWaveformProfile(device, id, waveformPacket);
+          if (this.preparing !== preparing) return;
+          if (this.device === device) {
+            startSession();
+            return;
+          }
+        } catch (error) {
+          if (this.preparing !== preparing) return;
+          if (this.device === device || attempt === 2 ||
+              !error.message.startsWith('Piano disconnected during')) throw error;
+        }
+      }
+      if (this.preparing === preparing) throw new Error('Piano connection changed repeatedly during waveform transfer');
+    };
+    return transfer().finally(() => {
       if (this.preparing === preparing) this.preparing = null;
     });
   }
 
   stop(error = null, positionUs = this.position()) {
+    if (this.preparing) for (const ready of this.deviceWaiters) ready(null);
     this.preparing = null;
     if (this.session) {
       this.positionUs = positionUs;

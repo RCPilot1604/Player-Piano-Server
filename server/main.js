@@ -83,7 +83,9 @@ async function start({
       }
     });
     socket.on('deviceCalibration', data => calibration.reply(socket, data));
-    socket.on('disconnect', () => {
+    socket.on('disconnect', reason => {
+      if (socket === playback.device && logger !== false)
+        console.warn('Piano Socket.IO disconnected:', reason);
       calibration.disconnect(socket);
       playback.detach(socket);
       playback.releaseBrowserKeys(socket);
