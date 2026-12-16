@@ -9,7 +9,7 @@ import { SongsService } from '../songs.service';
   standalone: true,
   imports: [NgIf],
   templateUrl: './current-song.component.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.Default,
   styleUrls: ['./current-song.component.css']
 })
 export class CurrentSongComponent {

@@ -52,6 +52,8 @@ test('no heartbeat progress stops a session and disconnect clears the device', a
   tick(250);
   assert.equal(sent.at(-1).name, 'pianoHeartbeat');
   tick(1250);
+  assert.equal(playback.snapshot().state, 'buffering');
+  tick(1000);
   assert.equal(sent.at(-1).name, 'pianoStop');
   assert.equal(playback.snapshot().state, 'paused');
   playback.detach(piano);
@@ -77,15 +79,15 @@ test('keeps a bounded buffer through delayed progress and diagnoses the device t
   assert.equal(playback.snapshot().visualization.throughMs, 2000);
 
   for (now of [250, 500, 750, 1000, 1250]) playback.tick();
-  assert.equal(playback.snapshot().visualization.throughMs, 2500);
+  assert.equal(playback.snapshot().visualization.throughMs, 3000);
   assert.deepEqual(sent.flatMap(packet => packet.events ?? []), [[2_200_000, 60, 80]]);
 
-  now = 1500;
+  now = 2500;
   playback.tick();
   assert.equal(sent.at(-1).name, 'pianoStop');
   assert.equal(playback.snapshot().error, 'Piano stopped reporting playback');
   assert.deepEqual(trace.mock.calls.at(-1).arguments, ['deviceProgressTimeout', {
-    state: 'playing', lastReportedUs: 0, throughUs: 2_500_000, gapMs: 1500,
+    state: 'playing', lastReportedUs: 0, throughUs: 3_000_000, gapMs: 2500,
   }]);
 });
 

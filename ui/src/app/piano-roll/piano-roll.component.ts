@@ -9,7 +9,7 @@ import { PlaybackClock, Tile, TileIndex, VisualizationState, colors, keys } from
 @Component({
   selector: 'piano-roll',
   templateUrl: './piano-roll.component.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.Default,
   styleUrl: './piano-roll.component.css',
 })
 export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {

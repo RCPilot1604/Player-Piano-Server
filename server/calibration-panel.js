@@ -77,6 +77,10 @@ function selectableKeys() {
   return dashboard.keys.filter(key => key.enabled !== false);
 }
 
+function failedKeys() {
+  return selectableKeys().filter(key => key.status === 'failed').map(key => key.note);
+}
+
 function fullSelection() {
   const available = selectableKeys();
   return available.length > 0 && selected.size === available.length;
@@ -102,6 +106,7 @@ function renderKeyboard() {
     const key = data.get(midi);
     const status = key?.status ?? 'untested';
     const label = noteName(midi) + ', MIDI ' + midi + ', ' + statuses[status] +
+      (key?.outsideSharedRange ? ', outside shared loudness range' : '') +
       (key?.enabled === false ? ', actuator disabled' : '');
     button.dataset.status = status;
     button.dataset.disabled = String(key?.enabled === false);
@@ -137,10 +142,18 @@ function syncControls() {
     'microphone', 'characterize', 'bounce-all']) element(id).disabled = !canEdit;
   element('refresh-device').disabled = active || auditioning || refreshing || loadingDetail;
   element('start').disabled = !canStart || !selectableKeys().length;
+  element('waveform-key').disabled = !canUseKey || !dashboard.waveformCapable;
+  element('waveform-all').disabled = !canStart || !dashboard.waveformCapable || !selectableKeys().length;
+  const failed = failedKeys();
+  element('waveform-failed').disabled = !canStart || !dashboard.waveformCapable || !failed.length;
+  element('waveform-failed').textContent = 'Calibrate ' + failed.length + ' failed variable waveform' +
+    (failed.length === 1 ? '' : 's');
   element('key-start').disabled = !canUseKey;
   element('audition').disabled = !canUseKey;
   element('play-strike').disabled = !canUseKey;
   element('bounce-start').disabled = !(element('bounce-all').checked ? canStart : canUseKey);
+  element('waveform-bounce-start').disabled = !dashboard.waveformCapable ||
+    !(element('bounce-all').checked ? canStart : canUseKey);
   element('select-key').checked = selected.has(Number(note.value));
   element('select-key').disabled = active || key?.enabled === false;
   const selectionCount = selected.size + ' selected';
@@ -165,6 +178,7 @@ function chooseKey(midi, scroll = false, loadDetail = true) {
   element('key-subtitle').textContent = 'MIDI ' + midi + ' · ' + noteFrequency(midi).toFixed(1) + ' Hz';
   element('key-start').textContent = 'Calibrate ' + name;
   element('audition').textContent = 'Test ' + name + ' with mic';
+  element('waveform-key').textContent = 'Calibrate ' + name + ' variable waveform';
   if (scroll) {
     const box = element('keyboard-scroll');
     box.scrollLeft = buttons.get(midi).offsetLeft - box.clientWidth / 2;
@@ -290,6 +304,8 @@ function renderDetail(detail) {
   }
   if (fit && detail.rangeDb) addValue(detail.calibrated ? 'Active loudness range' : 'Previous loudness range',
     detail.rangeDb.map(fmtDb).join(' to '));
+  if (fit?.points) addValue('Waveform profile', fit.outsideSharedRange
+    ? 'Applied individually; outside shared range' : 'Applied within shared range');
   const message = element('note-status');
   message.dataset.status = status;
   message.textContent = [
@@ -602,13 +618,16 @@ function showResult(result, session) {
     const failed = result.failed?.length ?? 0;
     const names = failed ? ' Failed keys ' + result.failed.slice(0, 6).map(noteName).join(', ') +
       (failed > 6 ? ' and ' + (failed - 6) + ' more.' : '.') : '';
-    setStatus(applied + ' calibrated · ' + failed + ' failed.' + names + (result.error ? ' ' + result.error : ''));
+    const outside = result.outsideSharedRange?.length ?? 0;
+    setStatus(applied + ' calibrated · ' + failed + ' failed.' +
+      (outside ? ' ' + outside + ' keys outside the shared loudness range.' : '') +
+      names + (result.error ? ' ' + result.error : ''));
   }
 }
 
 async function runSweep(mode, notes) {
   if (current) return;
-  const session = { bounce: mode === 'bounceback', hold: false, stopped: false };
+  const session = { bounce: mode === 'bounceback' || mode === 'waveform-bounceback', hold: false, stopped: false };
   current = session;
   progress.value = 0;
   progress.hidden = false;
@@ -635,6 +654,7 @@ async function runSweep(mode, notes) {
     syncControls();
     let frames;
     let referenceNote;
+    let referenceWaveform;
     let references = [];
     meter.port.onmessage = ({ data }) => { if (frames && frames.length < 540) frames.push(data); };
     while (!session.stopped) {
@@ -667,6 +687,11 @@ async function runSweep(mode, notes) {
         if (session.bounce) {
           if (referenceNote !== shot.note) {
             referenceNote = shot.note;
+            references = [];
+          }
+          const waveform = JSON.stringify(shot.waveform ?? null);
+          if (referenceWaveform !== waveform) {
+            referenceWaveform = waveform;
             references = [];
           }
           const trialReferences = references.slice();
@@ -720,6 +745,9 @@ async function runSweep(mode, notes) {
 element('key-start').addEventListener('click', action(() => runSweep('loudness', [Number(note.value)])));
 element('selected-start').addEventListener('click', action(() => runSweep('loudness', fullSelection() ? undefined : [...selected])));
 element('start').addEventListener('click', action(() => runSweep('loudness')));
+element('waveform-key').addEventListener('click', action(() => runSweep('waveform', [Number(note.value)])));
+element('waveform-failed').addEventListener('click', action(() => runSweep('waveform', failedKeys())));
+element('waveform-all').addEventListener('click', action(() => runSweep('waveform')));
 element('play-strike').addEventListener('click', action(async () => {
   const velocity = element('test-velocity');
   if (!velocity.reportValidity()) return;
@@ -737,6 +765,8 @@ element('play-strike').addEventListener('click', action(async () => {
 element('audition-form').addEventListener('submit', action(() => runSweep('test', [Number(note.value)])));
 element('bounce-start').addEventListener('click', action(() =>
   runSweep('bounceback', element('bounce-all').checked ? undefined : [Number(note.value)])));
+element('waveform-bounce-start').addEventListener('click', action(() =>
+  runSweep('waveform-bounceback', element('bounce-all').checked ? undefined : [Number(note.value)])));
 
 element('pause').addEventListener('click', action(async () => {
   const session = current;

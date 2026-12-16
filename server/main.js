@@ -33,7 +33,7 @@ async function start({
   origin = process.env.PIANO_UI_ORIGIN ?? '*',
   database = process.env.PIANO_DB ?? path.join(__dirname, '..', 'db.json'),
   midiDirectory = process.env.PIANO_MIDI_DIR ?? path.join(__dirname, '..', 'assets', 'midi'),
-  calibrationFile = process.env.PIANO_CALIBRATION_FILE ?? path.join(path.dirname(database), 'acoustic-calibration.json'),
+  calibrationFile = process.env.PIANO_CALIBRATION_FILE ?? path.join(path.dirname(database), 'acoustic-calibration-var.json'),
   logger,
 } = {}) {
   const library = new Library(database, midiDirectory);
@@ -68,6 +68,7 @@ async function start({
         return;
       }
       socket.data.acousticCalibration = data.acousticCalibration;
+      socket.data.waveformCalibration = data.waveformCalibration;
       socket.leave('browser');
       socket.emit('deviceWelcome', { v: VERSION });
     });
@@ -82,7 +83,9 @@ async function start({
       }
     });
     socket.on('deviceCalibration', data => calibration.reply(socket, data));
-    socket.on('disconnect', () => {
+    socket.on('disconnect', reason => {
+      if (socket === playback.device && logger !== false)
+        console.warn('Piano Socket.IO disconnected:', reason);
       calibration.disconnect(socket);
       playback.detach(socket);
       playback.releaseBrowserKeys(socket);
