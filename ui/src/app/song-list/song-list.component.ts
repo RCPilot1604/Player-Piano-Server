@@ -18,7 +18,7 @@ import { serverUrl } from '../server-url';
   selector: 'app-song-list',
   imports: [CurrentSongComponent, SongComponent, PianoRollComponent, NgForOf, NgIf, FormsModule],
   templateUrl: './song-list.component.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.Default,
   styleUrl: './song-list.component.css'
 })
 export class SongListComponent implements AfterViewInit {

@@ -12,7 +12,7 @@ import { SongEntry } from '../song-entry';
       </span>
     </button>
   `,
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.Default,
   styleUrl: './song.component.css',
 })
 export class SongComponent {

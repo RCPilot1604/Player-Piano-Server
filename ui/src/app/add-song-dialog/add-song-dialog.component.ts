@@ -33,7 +33,7 @@ import { CategoryService } from '../categories.service';
       </form>
     </div>
   `,
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.Default,
   styleUrl: './add-song-dialog.component.css',
 })
 export class AddSongDialogComponent {

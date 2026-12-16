@@ -8,7 +8,7 @@ import { CategoryService } from '../../categories.service';
 @Component({
   selector: 'app-add-category-dialog',
   imports: [NgIf, ReactiveFormsModule],
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.Default,
   template: `
     <div class="library-dialog">
       <h2 id="add-category-heading">Add category</h2>
