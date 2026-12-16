@@ -4,14 +4,19 @@ const { EventEmitter } = require('node:events');
 const { Playback } = require('../playback');
 const { encodeWaveformProfile } = require('../waveform-profile');
 
-function fixture(rejectChunk = false) {
+function fixture(rejectChunk = false, dropFirstChunk = false) {
   const sent = [];
+  let dropped = false;
   const device = new EventEmitter();
   device.data = { waveformCalibration: 2 };
   const emitReply = device.emit.bind(device);
   device.emit = (name, fields) => {
     sent.push({ name, ...fields });
     if (!name.startsWith('pianoProfile')) return true;
+    if (dropFirstChunk && name === 'pianoProfileChunk' && fields.offset === 0 && !dropped) {
+      dropped = true;
+      return true;
+    }
     queueMicrotask(() => emitReply('deviceProfile', { v: 1, id: fields.id,
       ...(rejectChunk && name === 'pianoProfileChunk' ? { error: 'Invalid profile chunk' } : {
         next: name === 'pianoProfileBegin' ? 0 : name === 'pianoProfileChunk'
@@ -47,4 +52,15 @@ test('rejected profile never starts playback', async () => {
   await playback.load('test.mid');
   await assert.rejects(playback.play(), /Invalid profile chunk/);
   assert.equal(sent.some(item => item.name === 'pianoPrepare'), false);
+});
+
+test('retries a lost profile chunk acknowledgement without changing the chunk', async () => {
+  const { playback, sent } = fixture(false, true);
+  await playback.load('test.mid');
+  await playback.play();
+  const first = sent.filter(item => item.name === 'pianoProfileChunk' && item.offset === 0);
+  assert.equal(first.length, 2);
+  assert.equal(first[0].id, first[1].id);
+  assert.equal(first[0].hex, first[1].hex);
+  assert.ok(sent.some(item => item.name === 'pianoPrepare'));
 });

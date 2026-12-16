@@ -13,20 +13,33 @@ function profileCrc(packet) {
 
 function profileFrame(device, id, name, fields, expected, ready = false) {
   return new Promise((resolve, reject) => {
+    let timeout;
+    let attempts = 0;
+    const label = name + (Number.isInteger(fields.offset) ? ` at byte ${fields.offset}` : '');
     const finish = error => {
       clearTimeout(timeout);
       device.off('deviceProfile', reply);
+      device.off('disconnect', disconnected);
       error ? reject(error) : resolve();
     };
+    const disconnected = () => finish(new Error(`Piano disconnected during ${label}`));
     const reply = message => {
       if (message?.v !== 1 || message.id !== id) return;
       if (message.error || message.next !== expected || Boolean(message.ready) !== ready) {
-        finish(new Error(message.error || 'Piano rejected waveform profile transfer'));
+        finish(new Error(message.error || `Piano rejected ${label}`));
       } else finish();
     };
-    const timeout = setTimeout(() => finish(new Error('Piano did not acknowledge waveform profile')), 2500);
+    const send = () => {
+      attempts++;
+      timeout = setTimeout(() => {
+        if (attempts === 1) return send();
+        finish(new Error(`Piano did not acknowledge ${label} after ${attempts} attempts`));
+      }, 2500);
+      device.emit(name, { v: 1, id, ...fields });
+    };
     device.on('deviceProfile', reply);
-    device.emit(name, { v: 1, id, ...fields });
+    device.on('disconnect', disconnected);
+    send();
   });
 }
 
