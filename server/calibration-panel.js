@@ -77,6 +77,10 @@ function selectableKeys() {
   return dashboard.keys.filter(key => key.enabled !== false);
 }
 
+function failedKeys() {
+  return selectableKeys().filter(key => key.status === 'failed').map(key => key.note);
+}
+
 function fullSelection() {
   const available = selectableKeys();
   return available.length > 0 && selected.size === available.length;
@@ -140,6 +144,10 @@ function syncControls() {
   element('start').disabled = !canStart || !selectableKeys().length;
   element('waveform-key').disabled = !canUseKey || !dashboard.waveformCapable;
   element('waveform-all').disabled = !canStart || !dashboard.waveformCapable || !selectableKeys().length;
+  const failed = failedKeys();
+  element('waveform-failed').disabled = !canStart || !dashboard.waveformCapable || !failed.length;
+  element('waveform-failed').textContent = 'Calibrate ' + failed.length + ' failed variable waveform' +
+    (failed.length === 1 ? '' : 's');
   element('key-start').disabled = !canUseKey;
   element('audition').disabled = !canUseKey;
   element('play-strike').disabled = !canUseKey;
@@ -738,6 +746,7 @@ element('key-start').addEventListener('click', action(() => runSweep('loudness',
 element('selected-start').addEventListener('click', action(() => runSweep('loudness', fullSelection() ? undefined : [...selected])));
 element('start').addEventListener('click', action(() => runSweep('loudness')));
 element('waveform-key').addEventListener('click', action(() => runSweep('waveform', [Number(note.value)])));
+element('waveform-failed').addEventListener('click', action(() => runSweep('waveform', failedKeys())));
 element('waveform-all').addEventListener('click', action(() => runSweep('waveform')));
 element('play-strike').addEventListener('click', action(async () => {
   const velocity = element('test-velocity');
