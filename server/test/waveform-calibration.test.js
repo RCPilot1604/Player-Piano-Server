@@ -48,6 +48,30 @@ test('variable waveform sweep changes surge and hold across velocity points', as
   /Invalid waveform/);
 });
 
+test('retries a missing waveform reply with the same strike ID', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'piano-waveform-retry-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const device = { data: { acousticCalibration: 1, waveformCalibration: 2 } };
+  const calibration = new AcousticCalibration({ device }, path.join(directory, 'calibration.json'));
+  calibration.requestTimeoutMs = 10;
+  const ids = [];
+  device.emit = (name, request) => {
+    if (name === 'pianoCalibrationInfo') calibration.reply(device, { v: 1, id: request.id,
+      powered: true, enabled: '0'.repeat(39) + '1' + '0'.repeat(48), minPwm: 0, maxPwm: 140 });
+    if (name === 'pianoCalibrationWaveformProbe') {
+      ids.push(request.id);
+      if (ids.length === 2) calibration.reply(device, { v: 1, id: request.id,
+        minPwm: 0, maxPwm: 140, phases: [[255, 10, 10], [0, 1, 1], [127, 339, 339]] });
+    }
+  };
+  const { id } = await calibration.begin({ mode: 'waveform', notes: [60] });
+  const shot = await calibration.next({ id });
+  assert.equal(shot.note, 60);
+  assert.equal(ids.length, 2);
+  assert.equal(ids[0], ids[1]);
+  calibration.cancel();
+});
+
 test('bounceback waveform scan persists a separate bounded waveform', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'piano-bounce-waveform-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

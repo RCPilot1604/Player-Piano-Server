@@ -146,6 +146,7 @@ class AcousticCalibration {
     this.pending = null;
     this.run = null;
     this.requestId = 0;
+    this.requestTimeoutMs = 2500;
     this.nextProbeAt = 0;
     this.saving = false;
   }
@@ -202,13 +203,23 @@ class AcousticCalibration {
     const socket = this.playback.device;
     const id = ++this.requestId;
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending = null;
-        socket.emit('pianoCalibrationCancel', { v: VERSION, id });
-        reject(new Error('No reply from the piano'));
-      }, 2500);
-      this.pending = { id, socket, timeout, resolve, reject, probe };
-      socket.emit(name, { v: VERSION, id, ...fields });
+      const packet = { v: VERSION, id, ...fields };
+      let attempts = 0;
+      const send = () => {
+        attempts++;
+        const timeout = setTimeout(() => {
+          if (this.pending?.id !== id) return;
+          if (attempts === 1) return send();
+          this.pending = null;
+          socket.emit('pianoCalibrationCancel', { v: VERSION, id });
+          const target = Number.isInteger(fields.note) ? ` for MIDI ${fields.note}` : '';
+          reject(new Error(`No reply from the piano to ${name}${target} after ${attempts} attempts`));
+        }, this.requestTimeoutMs);
+        this.pending.timeout = timeout;
+        socket.emit(name, packet);
+      };
+      this.pending = { id, socket, timeout: null, resolve, reject, probe };
+      send();
     });
   }
 
