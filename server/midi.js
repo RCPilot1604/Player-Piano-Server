@@ -3,6 +3,38 @@ const { parseMidi } = require('midi-file');
 const DEFAULT_TEMPO = 500_000;
 const MAX_SCORE_US = 24 * 60 * 60 * 1_000_000;
 
+// MIDI tracks and channels can layer the same pitch, but the piano has one
+// actuator per pitch. Collapse simultaneous voices before they reach its
+// single-key scheduler. A release and strike at the same instant remains a
+// retrigger, even when another voice is sustaining that key.
+function sanitizeNotes(events) {
+  const groups = new Map();
+  for (const [at, note, velocity] of events) {
+    const key = `${at}:${note}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { at, note, on: 0, off: 0, velocity: 0 };
+      groups.set(key, group);
+    }
+    if (velocity > 0) {
+      group.on++;
+      group.velocity = Math.max(group.velocity, velocity);
+    } else group.off++;
+  }
+
+  const active = new Map();
+  const result = [];
+  for (const { at, note, on, off, velocity } of groups.values()) {
+    const before = active.get(note) ?? 0;
+    const after = Math.max(0, before + on - off);
+    if (before && (!after || (on && off))) result.push([at, note, 0]);
+    if (after && (!before || (on && off))) result.push([at, note, velocity]);
+    if (after) active.set(note, after);
+    else active.delete(note);
+  }
+  return result;
+}
+
 function readTimeline(bytes) {
   // Validate chunk boundaries before passing untrusted lengths to the parser.
   if (bytes.length < 14 || bytes.toString('ascii', 0, 4) !== 'MThd' || bytes.readUInt32BE(4) !== 6) {
@@ -66,7 +98,7 @@ function readTimeline(bytes) {
     }
   }
 
-  return { events, durationUs: advance(endTick) };
+  return { events: sanitizeNotes(events), durationUs: advance(endTick) };
 }
 
-module.exports = { readTimeline };
+module.exports = { readTimeline, sanitizeNotes };
