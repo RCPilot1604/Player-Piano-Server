@@ -126,6 +126,22 @@ class Library {
     });
   }
 
+  updateSong(id, body) {
+    const title = requiredText(body?.title, 'Title');
+    const composer = requiredText(body?.composer, 'Composer');
+    const category = requiredText(body?.category, 'Category');
+    return this.update(data => {
+      const song = data.songs.find(entry => entry.id === id);
+      if (!song) throw new NotFoundException('Unknown song');
+      if (song.catalog) throw new BadRequestException('Catalog songs cannot be edited');
+      if (!data.categories.some(entry => entry.name === category)) {
+        throw new BadRequestException('Unknown category');
+      }
+      Object.assign(song, { title, composer, category });
+      return song;
+    });
+  }
+
   async midi(song, { validateCatalog = true } = {}) {
     const name = path.posix.basename(song.midiPath.replaceAll('\\', '/'));
     if (!/\.midi?$/i.test(name) || name.includes(':')) throw new NotFoundException('MIDI file unavailable');

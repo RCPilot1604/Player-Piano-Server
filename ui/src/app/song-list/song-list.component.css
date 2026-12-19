@@ -59,6 +59,9 @@ h2 {
 
 .empty { margin: 0.9rem 0 0; color: var(--muted); }
 
+.song-actions { display: flex; gap: 0.4rem; margin: 0.3rem 0 0.25rem; }
+.song-actions button { min-height: 2.5rem; padding: 0.35rem 0.7rem; font-size: 0.875rem; }
+
 @media (min-width: 64rem) {
   .player-jump { display: none; }
   .workspace { grid-template-columns: minmax(0, 1fr) minmax(18rem, 28%); }

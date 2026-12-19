@@ -19,6 +19,9 @@ export class SongsService {
   deleteSong(id: number) {
     return this.http.delete(`${this.host}/${id}`);
   }
+  updateSong(id: number, details: Pick<SongEntry, 'title' | 'composer' | 'category'>) {
+    return this.http.patch<SongEntry>(`${this.host}/${id}`, details);
+  }
   midiUrl(id: number) {
     return `${this.host}/${id}/midi`;
   }

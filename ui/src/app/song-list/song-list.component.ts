@@ -14,6 +14,7 @@ import { WebsocketService } from '../current-song/websocket.service';
 import { PlaybackState } from '../current-song/wsdata';
 import { PianoRollComponent } from '../piano-roll/piano-roll.component';
 import { serverUrl } from '../server-url';
+import { EditSongDialogComponent } from '../edit-song-dialog/edit-song-dialog.component';
 @Component({
   selector: 'app-song-list',
   imports: [CurrentSongComponent, SongComponent, PianoRollComponent, NgForOf, NgIf, FormsModule],
@@ -32,6 +33,7 @@ export class SongListComponent implements AfterViewInit {
   websocket: WebsocketService = inject(WebsocketService);
   playback: PlaybackState | null = null;
   error: string | null = null;
+  libraryError: string | null = null;
   private searchQuery = '';
   private searchMode = 'all';
   private destroyRef = inject(DestroyRef);
@@ -85,8 +87,22 @@ export class SongListComponent implements AfterViewInit {
       return fields.some(field => field.toLowerCase().includes(this.searchQuery));
     });
   }
-  deleteSong(id: number) {
-    this.songsService.deleteSong(id).subscribe(() => this.refreshSongs());
+  deleteSong(song: SongEntry) {
+    if (!confirm(`Delete "${song.title}" from the library?`)) return;
+    this.libraryError = null;
+    this.songsService.deleteSong(song.id).subscribe({
+      next: () => this.refreshSongs(),
+      error: response => this.libraryError = response.error?.message ?? 'Unable to delete the song.',
+    });
+  }
+
+  openEditSongDialog(song: SongEntry) {
+    this.dialog.open(EditSongDialogComponent, {
+      width: '28rem', maxWidth: 'calc(100vw - 1.5rem)', maxHeight: '90dvh',
+      ariaLabelledBy: 'edit-song-heading', data: { song, categories: this.categories },
+    }).afterClosed().subscribe(updated => {
+      if (updated) this.refreshSongs();
+    });
   }
 
   onSongClicked(song: SongEntry) {
