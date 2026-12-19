@@ -1,5 +1,18 @@
 # WebSocket playback verification
 
+## Verification choice
+
+Local tests are optional for player piano server changes. When the user chooses
+to validate on Synology, prepare the change for that environment and let the
+user run the hardware check there. Record which checks were performed; do not
+make a local test run a prerequisite for each server edit.
+
+## Uploaded song management
+
+On `codex/branch-calib-ext-var` with Node.js 24.19.0, `npm --prefix server test` passed all 31 tests. The HTTP integration test covers PATCH metadata persistence, unknown-category rejection, and loading the renamed song. `npm --prefix ui run build` passed with the existing initial-bundle budget warning. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` could not start because the configured `@angular/build:karma` builder is unavailable in this checkout.
+
+For a local UI check, use a disposable `PIANO_DB` and `PIANO_MIDI_DIR`, add a category and upload a MIDI file, then use Edit and Delete beneath that song. Confirm an edit appears after refresh and deletion removes the row and unloads the selected song. Cancel the delete confirmation to keep the row. The upload's MIDI file remains on disk for recovery.
+
 ## Reproduce the build
 
 Use Node.js 22. From the server repository, run `npm --prefix server ci` and `npm --prefix ui ci`. The new backend has its own lockfile under `server/` so older tracked dependencies at the repository root are independent of the application.
