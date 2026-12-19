@@ -1,6 +1,7 @@
 const { performance } = require('node:perf_hooks');
 const { randomUUID } = require('node:crypto');
 const { tilesFromSchedule } = require('./visualization');
+const { sanitizeNotes } = require('./midi');
 
 function profileCrc(packet) {
   let crc = 0xffffffff;
@@ -104,6 +105,8 @@ class Playback {
     const positionUs = this.position();
     return {
       song: this.score?.song ?? null,
+      tracks: this.score?.tracks ?? [],
+      selectedTracks: this.score?.selectedTracks ?? [],
       state: this.session?.state ?? 'paused',
       position: durationUs ? positionUs / durationUs * 100 : 0,
       volume: this.volume,
@@ -175,11 +178,42 @@ class Playback {
     if (request !== this.loadRequest) return;
     this.loadingPath = null;
     this.stop();
-    this.score = {
-      ...score,
-      revision: randomUUID(),
-      tiles: tilesFromSchedule(score.events, score.durationUs),
-    };
+    this.score = { ...score };
+    if (score.tracks && score.trackEvents) {
+      this.score.selectedTracks = score.tracks.filter(track => track.noteCount > 0).map(track => track.index);
+      this.applyTracks();
+    } else {
+      this.score.tracks = [];
+      this.score.selectedTracks = [];
+      this.score.tiles = tilesFromSchedule(score.events, score.durationUs);
+    }
+    this.score.revision = randomUUID();
+    this.visualizationEpoch++;
+    this.positionUs = 0;
+    this.publish();
+  }
+
+  applyTracks() {
+    const selected = new Set(this.score.selectedTracks);
+    const notes = this.score.trackEvents.filter(event => selected.has(event[3]));
+    this.score.events = sanitizeNotes(notes.map(event => event.slice(0, 3)));
+    this.score.tiles = tilesFromSchedule(notes, this.score.durationUs);
+  }
+
+  selectTracks(indices) {
+    if (!this.score) throw new Error('Select a song first');
+    const available = new Set(this.score.tracks.filter(track => track.noteCount > 0).map(track => track.index));
+    if (!Array.isArray(indices) || !indices.length ||
+        indices.some(index => !Number.isInteger(index) || !available.has(index)) ||
+        new Set(indices).size !== indices.length) {
+      throw new Error('Select one or more available MIDI tracks');
+    }
+    if (indices.length === this.score.selectedTracks.length &&
+        indices.every(index => this.score.selectedTracks.includes(index))) return;
+    this.stop();
+    this.score.selectedTracks = [...indices].sort((a, b) => a - b);
+    this.applyTracks();
+    this.score.revision = randomUUID();
     this.visualizationEpoch++;
     this.positionUs = 0;
     this.publish();
