@@ -11,6 +11,8 @@ make a local test run a prerequisite for each server edit.
 
 On `codex/branch-calib-ext-var` with Node.js 24.19.0, `npm --prefix server test` passed all 31 tests. The HTTP integration test covers PATCH metadata persistence, unknown-category rejection, and loading the renamed song. `npm --prefix ui run build` passed with the existing initial-bundle budget warning. `npm --prefix ui test -- --watch=false --browsers=ChromeHeadless` could not start because the configured `@angular/build:karma` builder is unavailable in this checkout.
 
+On `branch-update_CRUD`, PR #21's Angular smoke failed because `song-list.component.ts` imported an edit dialog file that was not tracked. After adding the dialog and running `npm --prefix ui ci --include=dev --no-audit --no-fund` with Node.js 24.19.0 and npm 11.17.0, `npm --prefix ui test -- --no-watch --no-progress --browsers=ChromeHeadless` passed all 12 tests. `npm --prefix ui run build -- --configuration production --source-map=false` passed with the existing initial-bundle budget warning. The PR check uses Node.js 22.23.5; its GitHub result must be checked after the fix is pushed.
+
 For a local UI check, use a disposable `PIANO_DB` and `PIANO_MIDI_DIR`, add a category and upload a MIDI file, then use Edit and Delete beneath that song. Confirm an edit appears after refresh and deletion removes the row and unloads the selected song. Cancel the delete confirmation to keep the row. The upload's MIDI file remains on disk for recovery.
 
 ## Reproduce the build
