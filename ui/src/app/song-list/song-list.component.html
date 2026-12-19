@@ -28,10 +28,15 @@
     </form>
 
     <button class="manage-categories" type="button" (click)="openAddCategoryDialog()">Add category</button>
+    <p *ngIf="libraryError" class="error" role="alert">{{ libraryError }}</p>
 
     <ul *ngIf="visibleSongs.length; else noResults" class="songs" aria-label="Songs">
       <li *ngFor="let entry of visibleSongs">
         <app-song [song]="entry" [selected]="entry.id === playback?.song?.id" (songClicked)="onSongClicked($event)"></app-song>
+        <div class="song-actions" *ngIf="!entry.catalog">
+          <button type="button" (click)="openEditSongDialog(entry)" [attr.aria-label]="'Edit ' + entry.title">Edit</button>
+          <button type="button" (click)="deleteSong(entry)" [attr.aria-label]="'Delete ' + entry.title">Delete</button>
+        </div>
       </li>
     </ul>
     <ng-template #noResults><p class="empty">No songs to show.</p></ng-template>

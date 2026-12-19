@@ -198,6 +198,13 @@ class Playback {
     }
   }
 
+  refreshSong(song) {
+    if (this.score?.song.id === song.id) {
+      this.score.song = song;
+      this.publish();
+    }
+  }
+
   play(clientPlayEpochUs) {
     if (this.session || this.preparing) return;
     if (!this.score) throw new Error('Select a song first');

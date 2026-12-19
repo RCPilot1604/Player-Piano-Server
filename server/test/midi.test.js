@@ -20,9 +20,22 @@ test('tempo map, simultaneous notes, and final releases are preserved', () => {
   });
 });
 
-test('overlapping and repeated keys retain their event order', () => {
+test('overlapping voices become one physical key while a same-tick repeat survives', () => {
   const score = readTimeline(encode([on(0, 60), on(5, 60), off(8, 60), on(0, 60), off(0, 60), end]));
-  assert.deepEqual(score.events, [[0, 60, 80], [5208, 60, 80], [13541, 60, 0], [13541, 60, 80], [13541, 60, 0]]);
+  assert.deepEqual(score.events, [[0, 60, 80], [13541, 60, 0], [13541, 60, 80]]);
+});
+
+test('layered tracks keep the strongest onset and release after the last voice', () => {
+  const score = readTimeline(encode(
+    [on(0, 60, 40), off(960, 60), end],
+    [on(0, 60, 65), off(480, 60), end],
+  ));
+  assert.deepEqual(score.events, [[0, 60, 65], [1_000_000, 60, 0]]);
+});
+
+test('zero-length voices and stray releases do not pulse a key', () => {
+  const score = readTimeline(encode([off(0, 60), on(0, 60), off(0, 60), end]));
+  assert.deepEqual(score.events, []);
 });
 
 test('unsupported timing, corrupt tracks, and missing end-of-track fail explicitly', () => {

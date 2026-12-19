@@ -56,6 +56,19 @@ test('two browsers and a device exchange song playback and free play over real W
   const song = await added.json();
   assert.deepEqual(await (await fetch(api + 'crud')).json(), [song]);
   assert.equal((await fetch(api + 'crud/' + song.id + '/midi')).status, 200);
+  const edit = await fetch(api + 'crud/' + song.id, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Renamed fixture', composer: 'New composer', category: 'Test' }),
+  });
+  assert.equal(edit.status, 200);
+  const editedSong = await edit.json();
+  assert.deepEqual(editedSong, { ...song, title: 'Renamed fixture', composer: 'New composer' });
+  assert.equal((await fs.readFile(database, 'utf8')).includes('Renamed fixture'), true);
+  assert.equal((await fetch(api + 'crud/' + song.id, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Invalid', composer: 'Test', category: 'Missing' }),
+  })).status, 400);
+  assert.deepEqual(await (await fetch(api + 'crud')).json(), [editedSong]);
 
   function connect() {
     const socket = io(origin, { transports: ['websocket'], forceNew: true, reconnection: false });
@@ -97,6 +110,13 @@ test('two browsers and a device exchange song playback and free play over real W
   const selected = until(observer, 'playbackState', state => state.song?.id === song.id);
   browser1.emit('loadMidi', song.midiPath);
   const snapshot = await selected;
+  assert.equal(snapshot.song.title, 'Renamed fixture');
+  const renamedWhileSelected = until(observer, 'playbackState', state => state.song?.title === 'Live rename');
+  assert.equal((await fetch(api + 'crud/' + song.id, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Live rename', composer: 'New composer', category: 'Test' }),
+  })).status, 200);
+  assert.equal((await renamedWhileSelected).song.title, 'Live rename');
   const tilesUrl = api + 'visualization/tiles/' + snapshot.visualization.revision;
   const tilePayload = await (await fetch(tilesUrl)).json();
   assert.equal(tilePayload.revision, snapshot.visualization.revision);

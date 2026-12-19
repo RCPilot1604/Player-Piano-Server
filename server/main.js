@@ -4,7 +4,7 @@ const path = require('node:path');
 const { readFile } = require('node:fs/promises');
 const { createServer } = require('node:http');
 const { isIP } = require('node:net');
-const { Module, Controller, Body, Param, Req, Res, Get, Post, Delete, StreamableFile, NotFoundException,
+const { Module, Controller, Body, Param, Req, Res, Get, Post, Patch, Delete, StreamableFile, NotFoundException,
   BadRequestException, ServiceUnavailableException } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const { Server } = require('socket.io');
@@ -33,7 +33,7 @@ async function start({
   origin = process.env.PIANO_UI_ORIGIN ?? '*',
   database = process.env.PIANO_DB ?? path.join(__dirname, '..', 'db.json'),
   midiDirectory = process.env.PIANO_MIDI_DIR ?? path.join(__dirname, '..', 'assets', 'midi'),
-  calibrationFile = process.env.PIANO_CALIBRATION_FILE ?? path.join(path.dirname(database), 'acoustic-calibration-var.json'),
+  calibrationFile = process.env.PIANO_CALIBRATION_FILE ?? path.join(path.dirname(database), 'acoustic-calibration.json'),
   logger,
 } = {}) {
   const library = new Library(database, midiDirectory);
@@ -137,6 +137,12 @@ async function start({
       return library.addCategory(body?.name);
     }
 
+    async updateSong(id, body) {
+      const song = await library.updateSong(Number(id), body);
+      playback.refreshSong(song);
+      return song;
+    }
+
     async deleteSong(id) {
       const removed = await library.removeSong(Number(id));
       playback.unloadSong(removed);
@@ -156,12 +162,14 @@ async function start({
     ['categories', Get('categories')],
     ['addSong', Post('crud'), Req()],
     ['addCategory', Post('categories'), Body()],
+    ['updateSong', Patch('crud/:id'), Param('id'), Body()],
     ['deleteSong', Delete('crud/:id'), Param('id')],
     ['midi', Get('crud/:id/midi'), Param('id')],
   ];
-  for (const [name, route, argument] of routes) {
+  for (const [name, route, argument, secondArgument] of routes) {
     const prototype = LibraryController.prototype;
     if (argument) argument(prototype, name, 0);
+    if (secondArgument) secondArgument(prototype, name, 1);
     route(prototype, name, Object.getOwnPropertyDescriptor(prototype, name));
   }
   Controller('api')(LibraryController);

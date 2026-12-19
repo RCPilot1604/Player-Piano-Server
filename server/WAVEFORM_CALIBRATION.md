@@ -1,11 +1,15 @@
-# Variable waveform calibration trial
+# Variable waveform calibration
 
-Use the matching `codex/branch-calib-ext-var` firmware and server branches. The
-server stores this branch's measurements in `acoustic-calibration-var.json` beside
-the MIDI database by default. If `PIANO_CALIBRATION_FILE` is set, give each trial
-branch a different path so one run cannot overwrite the other. When the new file
-does not exist, the server reads the old `acoustic-calibration.json` for inspection;
-its first save writes only the new file.
+The server stores measurements in `acoustic-calibration.json` beside the MIDI
+database by default, retaining the existing deployment path. Set
+`PIANO_CALIBRATION_FILE` to use a different path for a separate trial. The JSON
+contains the measured samples and the playback waveform profile; it is runtime
+data and is not included in the Docker image. To install a completed run on
+Synology, back up the existing calibration file, stop the backend, copy the
+downloaded JSON to the configured calibration path in its persistent data
+volume, then start the backend and check the calibration dashboard. For example,
+with `PIANO_DB=/data/db.json` and no `PIANO_CALIBRATION_FILE` override, the
+container reads `/data/acoustic-calibration.json`.
 
 1. Confirm MIDI 101–108 physically strike and that the board-six channel fix is
    installed before interpreting those keys' microphone results.
