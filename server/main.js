@@ -93,6 +93,7 @@ async function start({
 
     const controls = {
       loadMidi: value => playback.load(value),
+      selectTracks: value => playback.selectTracks(value),
       play: value => playback.play(value?.clientPlayEpochUs),
       pause: () => playback.pause(),
       seek: value => playback.seek(value),

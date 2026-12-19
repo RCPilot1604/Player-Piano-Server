@@ -17,6 +17,23 @@
     <a class="library-jump" *ngIf="playback.song" href="#library-heading">Song library</a>
   </div>
 </div>
+@if (playback && playableTracks().length > 1) {
+  <fieldset class="track-picker">
+    <legend>Play MIDI tracks</legend>
+    <p>Changing tracks stops playback and returns to the start.</p>
+    <div class="track-options">
+      @for (track of playableTracks(); track track.index) {
+        <label>
+          <input type="checkbox" [checked]="playback.selectedTracks.includes(track.index)"
+            [disabled]="playback.selectedTracks.length === 1 && playback.selectedTracks.includes(track.index)"
+            (change)="setTrack(track.index, $any($event.target).checked)">
+          <span class="track-swatch" [style.--track-color]="trackColor(track.index)"></span>
+          <span>{{ track.index + 1 }}. {{ track.name }} <small>({{ track.noteCount }} notes)</small></span>
+        </label>
+      }
+    </div>
+  </fieldset>
+}
 <div class="transport" *ngIf="playback as player" [class.volume-only]="!player.song">
   <ng-container *ngIf="player.song">
     <button class="primary transport-play" type="button" (click)="togglePlayPause()" [disabled]="!player.deviceConnected">

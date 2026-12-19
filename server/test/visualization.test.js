@@ -36,3 +36,31 @@ test('visualization waits for a playing report and identifies seek and replaceme
   await player.load('new');
   assert.notEqual(player.snapshot().visualization.revision, first.revision);
 });
+
+test('track selection changes both coloured tiles and device batches', async () => {
+  const notes = [
+    [0, 60, 80, 0], [0, 60, 65, 1], [0, 64, 70, 1],
+    [500_000, 60, 0, 0], [500_000, 60, 0, 1], [500_000, 64, 0, 1],
+  ];
+  const player = new Playback({ load: async () => ({
+    song: { title: 'Layers' }, durationUs: 500_000,
+    tracks: [{ index: 0, name: 'Piano', noteCount: 1 }, { index: 1, name: 'Strings', noteCount: 2 }],
+    trackEvents: notes,
+  }) }, () => {}, () => 0);
+  const sent = [];
+  player.attach({ emit: (name, payload) => sent.push({ name, payload }) });
+  await player.load('layers');
+  assert.deepEqual(player.snapshot().selectedTracks, [0, 1]);
+  assert.deepEqual(player.score.tiles.map(tile => tile.track), [0, 1, 1]);
+  const revision = player.score.revision;
+  player.selectTracks([1]);
+  assert.notEqual(player.score.revision, revision);
+  assert.deepEqual(player.snapshot().selectedTracks, [1]);
+  assert.deepEqual(player.score.tiles.map(tile => tile.track), [1, 1]);
+  assert.deepEqual(player.score.events, [[0, 60, 65], [0, 64, 70], [500_000, 60, 0], [500_000, 64, 0]]);
+  assert.throws(() => player.selectTracks([]), /Select one or more/);
+  assert.throws(() => player.selectTracks([9]), /Select one or more/);
+  player.play();
+  const batches = sent.filter(item => item.name === 'pianoBatch');
+  assert.deepEqual(batches.flatMap(item => item.payload.events), player.score.events);
+});

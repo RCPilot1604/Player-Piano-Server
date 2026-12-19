@@ -16,8 +16,24 @@ test('tempo map, simultaneous notes, and final releases are preserved', () => {
   ));
   assert.deepEqual(score, {
     events: [[250_000, 60, 80], [250_000, 64, 80], [500_000, 60, 0], [1_000_000, 64, 0]],
+    trackEvents: [[250_000, 60, 80, 1], [250_000, 64, 80, 1], [500_000, 60, 0, 1], [1_000_000, 64, 0, 1]],
+    tracks: [{ index: 0, name: 'Track 1', noteCount: 0 }, { index: 1, name: 'Track 2', noteCount: 2 }],
     durationUs: 1_000_000,
   });
+});
+
+test('track names and source indexes survive a tempo-only track', () => {
+  const score = readTimeline(encode(
+    [{ deltaTime: 0, type: 'setTempo', microsecondsPerBeat: 500_000 }, end],
+    [{ deltaTime: 0, type: 'trackName', text: 'Piano', meta: true }, on(0, 60), off(480, 60), end],
+    [{ deltaTime: 0, type: 'trackName', text: 'Strings', meta: true }, on(0, 64), off(480, 64), end],
+  ));
+  assert.deepEqual(score.tracks, [
+    { index: 0, name: 'Track 1', noteCount: 0 },
+    { index: 1, name: 'Piano', noteCount: 1 },
+    { index: 2, name: 'Strings', noteCount: 1 },
+  ]);
+  assert.deepEqual(score.trackEvents.map(event => event[3]), [1, 2, 1, 2]);
 });
 
 test('overlapping voices become one physical key while a same-tick repeat survives', () => {

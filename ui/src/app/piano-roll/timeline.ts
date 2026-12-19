@@ -16,7 +16,14 @@ export interface VisualizationState {
   throughMs?: number;
 }
 
-export const colors = ['#57bf91', '#5db7e9', '#ecb66f', '#a99ae9', '#ec8194', '#71cbd0'];
+// Muted enamel colours sit comfortably against the walnut stage.
+export const colors = ['#efb568', '#80b6a0', '#9ba9d3', '#d58f81', '#b9ad78', '#b69ac0',
+  '#82b8bc', '#d6a780', '#8fb589', '#c99db0', '#a6a8ba', '#c1ae86'];
+
+export function trackColor(index: number): string {
+  if (index < colors.length) return colors[index];
+  return `hsl(${(index * 137.508 + 35) % 360} 42% ${54 + index % 3 * 5}%)`;
+}
 
 export const keys = (() => {
   const layout = [];

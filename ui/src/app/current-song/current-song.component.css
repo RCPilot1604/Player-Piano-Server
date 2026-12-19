@@ -104,3 +104,19 @@ p { margin: 0.3rem 0 0; color: var(--muted); }
 
 .transport.volume-only { grid-template-columns: minmax(0, 16rem); }
 .transport.volume-only .volume { grid-area: 1 / 1; }
+
+.track-picker {
+  margin: 0 0 0.65rem;
+  padding: 0.55rem 0.8rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: linear-gradient(light-dark(#fcf2e4, #38251b), var(--field));
+}
+
+.track-picker legend { padding-inline: 0.3rem; font: 650 0.9rem var(--heading-font); }
+.track-picker p { margin: 0 0 0.4rem; font-size: 0.8rem; }
+.track-options { display: flex; flex-wrap: wrap; gap: 0.45rem 0.85rem; }
+.track-options label { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.25rem; cursor: pointer; }
+.track-options input { accent-color: var(--brass); }
+.track-options small { color: var(--muted); }
+.track-swatch { width: 0.8rem; height: 0.8rem; border-radius: 0.18rem; background: var(--track-color); border: 1px solid #2d160e; }
