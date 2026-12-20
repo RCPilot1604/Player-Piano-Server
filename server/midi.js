@@ -58,17 +58,23 @@ function readTimeline(bytes) {
 
   const { tracks } = parseMidi(bytes);
   const ordered = [];
+  const trackInfo = [];
   let endTick = 0;
-  for (const track of tracks) {
+  for (const [index, track] of tracks.entries()) {
     if (track.at(-1)?.type !== 'endOfTrack') throw new Error('Missing MIDI end-of-track event');
     let tick = 0;
+    let name = '';
+    let noteCount = 0;
     for (const event of track) {
       tick += event.deltaTime;
       if (!Number.isSafeInteger(tick) || event.deltaTime < 0) throw new Error('Invalid MIDI tick');
+      if (event.type === 'trackName' && !name) name = event.text.trim().slice(0, 100);
+      if (event.type === 'noteOn' && event.velocity > 0 && event.noteNumber >= 21 && event.noteNumber <= 108) noteCount++;
       if (event.type === 'setTempo' || event.type === 'noteOn' || event.type === 'noteOff') {
-        ordered.push({ tick, event });
+        ordered.push({ tick, event, index });
       }
     }
+    trackInfo.push({ index, name: name || `Track ${index + 1}`, noteCount });
     endTick = Math.max(endTick, tick);
   }
 
@@ -79,6 +85,7 @@ function readTimeline(bytes) {
   let numerator = 0n;
   const ticksPerBeat = BigInt(division);
   const events = [];
+  const trackEvents = [];
 
   function advance(tick) {
     numerator += BigInt(tick - lastTick) * BigInt(tempo);
@@ -88,17 +95,19 @@ function readTimeline(bytes) {
     return timeUs;
   }
 
-  for (const { tick, event } of ordered) {
+  for (const { tick, event, index } of ordered) {
     const timeUs = advance(tick);
     if (event.type === 'setTempo') {
       if (event.microsecondsPerBeat < 1) throw new Error('Invalid MIDI tempo');
       tempo = event.microsecondsPerBeat;
     } else if (event.noteNumber >= 21 && event.noteNumber <= 108) {
-      events.push([timeUs, event.noteNumber, event.type === 'noteOff' ? 0 : event.velocity]);
+      const noteEvent = [timeUs, event.noteNumber, event.type === 'noteOff' ? 0 : event.velocity];
+      events.push(noteEvent);
+      trackEvents.push([...noteEvent, index]);
     }
   }
 
-  return { events: sanitizeNotes(events), durationUs: advance(endTick) };
+  return { events: sanitizeNotes(events), trackEvents, tracks: trackInfo, durationUs: advance(endTick) };
 }
 
 module.exports = { readTimeline, sanitizeNotes };

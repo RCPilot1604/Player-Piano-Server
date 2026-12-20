@@ -3,6 +3,7 @@ import { NgIf } from '@angular/common';
 import { WebsocketService } from './websocket.service';
 import { PlaybackState } from './wsdata';
 import { SongsService } from '../songs.service';
+import { trackColor } from '../piano-roll/timeline';
 
 @Component({
   selector: 'app-current-song',
@@ -17,6 +18,12 @@ export class CurrentSongComponent {
   @ViewChild('position') private position?: ElementRef<HTMLInputElement>;
   private socket = inject(WebsocketService);
   songs = inject(SongsService);
+
+  playableTracks() {
+    return this.playback?.tracks.filter(track => track.noteCount > 0) ?? [];
+  }
+
+  trackColor = trackColor;
 
   togglePlayPause() {
     if (this.playback?.state === 'paused') {
@@ -33,6 +40,13 @@ export class CurrentSongComponent {
 
   seekTo(position: string) {
     this.socket.emit('seek', Number(position));
+  }
+
+  setTrack(index: number, checked: boolean) {
+    const selected = new Set(this.playback?.selectedTracks ?? []);
+    if (checked) selected.add(index);
+    else selected.delete(index);
+    if (selected.size) this.socket.emit('selectTracks', [...selected]);
   }
 
   showPosition(percent: number) {

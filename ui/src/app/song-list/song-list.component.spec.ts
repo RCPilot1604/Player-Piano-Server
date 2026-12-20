@@ -58,7 +58,7 @@ describe('SongListComponent', () => {
 
   it('renders the server selection and sends pause for shared playback', () => {
     const song = { id: 1, title: 'Fixture', composer: 'Test', category: 'Test', midiPath: './assets/midi/fixture.mid' };
-    state.next({ song, state: 'playing', volume: 56, position: 12, deviceConnected: true, error: null });
+    state.next({ song, tracks: [], selectedTracks: [], state: 'playing', volume: 56, position: 12, deviceConnected: true, error: null });
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('h2').textContent).toBe('Fixture');
     const pause = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
@@ -69,7 +69,7 @@ describe('SongListComponent', () => {
 
   it('sends free play press and cancel with no selected song and disables keys during playback', () => {
     const idle: PlaybackState = {
-      song: null, state: 'paused', volume: 37, position: 0, deviceConnected: true,
+      song: null, tracks: [], selectedTracks: [], state: 'paused', volume: 37, position: 0, deviceConnected: true,
       freePlayAvailable: true, error: null,
     };
     state.next(idle);
@@ -89,5 +89,26 @@ describe('SongListComponent', () => {
     emit.calls.reset();
     keyboard.dispatchEvent(new PointerEvent('pointerdown', pointer));
     expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('offers playable MIDI tracks and sends the selected track indexes', () => {
+    const song = { id: 1, title: 'Layers', composer: 'Test', category: 'Test', midiPath: 'layers.mid' };
+    const tracks = [
+      { index: 0, name: 'Tempo', noteCount: 0 },
+      { index: 1, name: 'Piano', noteCount: 2 },
+      { index: 2, name: 'Strings', noteCount: 3 },
+    ];
+    state.next({ song, tracks, selectedTracks: [1, 2], state: 'paused', volume: 50,
+      position: 0, deviceConnected: true, error: null });
+    fixture.detectChanges();
+    const options = fixture.nativeElement.querySelectorAll('.track-options input') as NodeListOf<HTMLInputElement>;
+    expect(options.length).toBe(2);
+    expect(options[0].checked).toBeTrue();
+    options[0].click();
+    expect(emit).toHaveBeenCalledWith('selectTracks', [2]);
+    state.next({ song, tracks, selectedTracks: [2], state: 'paused', volume: 50,
+      position: 0, deviceConnected: true, error: null });
+    fixture.detectChanges();
+    expect(options[1].disabled).toBeTrue();
   });
 });

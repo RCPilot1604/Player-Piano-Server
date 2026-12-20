@@ -4,7 +4,7 @@ import {
   HostListener, Input, NgZone, OnChanges, OnDestroy, Output, ViewChild, inject
 } from '@angular/core';
 import { Subject, Subscription } from 'rxjs';
-import { PlaybackClock, Tile, TileIndex, VisualizationState, colors, keys } from './timeline';
+import { PlaybackClock, Tile, TileIndex, VisualizationState, colors, keys, trackColor } from './timeline';
 
 @Component({
   selector: 'piano-roll',
@@ -226,7 +226,8 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
         const ctx = keyboard.ctx;
         const pressedAt = this.pressedKeys.get(key.note);
         if (pressedAt !== undefined) ctx.fillStyle = this.trackColors[0];
-        else if (active) ctx.fillStyle = this.trackColors[active.track % this.trackColors.length];
+        else if (active) ctx.fillStyle = active.track < this.trackColors.length
+          ? this.trackColors[active.track] : trackColor(active.track);
         else ctx.fillStyle = black ? blackFace : whiteFace;
         ctx.fillRect(keyX, 0, keyWidth, height);
         if (pressedAt !== undefined && !this.motionPreference?.matches) {
@@ -271,7 +272,8 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     ctx.globalAlpha = 0.64 + tile.velocity / 360;
     ctx.beginPath();
     ctx.roundRect(x, y, width, faceHeight, radius);
-    ctx.fillStyle = this.trackColors[tile.track % this.trackColors.length];
+    ctx.fillStyle = tile.track < this.trackColors.length
+      ? this.trackColors[tile.track] : trackColor(tile.track);
     ctx.fill();
     ctx.strokeStyle = '#2d160ec9';
     ctx.stroke();
