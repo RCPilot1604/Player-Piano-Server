@@ -98,7 +98,7 @@ test('live HTTP panel, calibration probe and manual persistence use the capable 
   assert.match(page.headers.get('content-type'), /text\/html/);
   const markup = await page.text();
   assert.match(markup, /Bounceback limit/);
-  assert.match(markup, /OTA Upload<\/a>/);
+  assert.match(markup, /href="https:\/\/192\.168\.0\.136:8443\/"[^>]*>OTA Upload<\/a>/);
   assert.match(markup, /<a class="masthead-button" id="keyboard-link" href="\/">Keyboard<\/a>/);
   assert.equal((await fetch(origin + '/calibration/meter.js')).status, 200);
   assert.equal((await fetch(origin + '/calibration/pitch.js')).status, 200);

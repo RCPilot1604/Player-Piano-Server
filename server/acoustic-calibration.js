@@ -199,6 +199,7 @@ class AcousticCalibration {
     if (!this.capable()) throw new Error('Connect a piano with acoustic calibration firmware');
     if (this.pending) throw new Error('A piano calibration request is already pending');
     const probe = name !== 'pianoCalibrationInfo';
+    if (probe && this.playback.preparing?.fullSong) throw new Error('Wait until the current song is paused');
     if (probe && this.playback.freePlayKeys?.size) throw new Error('Release free-play keys before calibration');
     const socket = this.playback.device;
     const id = ++this.requestId;
@@ -482,7 +483,7 @@ class AcousticCalibration {
   }
 
   async strike(note, velocity, variant = 0, intervalMs, waveform = null) {
-    if (this.playback.session || !isNote(note) || !isVelocity(velocity)) {
+    if (this.playback.session || this.playback.preparing?.fullSong || !isNote(note) || !isVelocity(velocity)) {
       throw new Error('Pause playback and select a valid note and velocity');
     }
     const now = performance.now();

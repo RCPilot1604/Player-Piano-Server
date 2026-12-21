@@ -161,6 +161,42 @@ test('two browsers and a device exchange song playback and free play over real W
   const disconnected = until(rejoined, 'playbackState', state => !state.deviceConnected);
   piano.disconnect();
   assert.equal((await disconnected).freePlayAvailable, false);
+
+  const fullPiano = connect();
+  const fullWelcome = until(fullPiano, 'deviceWelcome');
+  fullPiano.emit('deviceHello', { v: 1, fullSong: 1 });
+  assert.deepEqual(await fullWelcome, { v: 1, fullSong: 1 });
+
+  const pianoEvents = [];
+  fullPiano.onAny(name => pianoEvents.push(name));
+  const beginScore = until(fullPiano, 'pianoScoreBegin');
+  const playFull = browser1.timeout(2500).emitWithAck('play', {});
+  const begin = await beginScore;
+  assert.equal(begin.revision, snapshot.visualization.revision);
+  assert.equal(begin.count, 2);
+  const firstChunk = until(fullPiano, 'pianoScoreChunk');
+  const ack = (next, ready = false) => fullPiano.emit('deviceScoreStatus', {
+    v: 1, id: begin.id, next, ready,
+  });
+  ack(0);
+  const chunk = await firstChunk;
+  const records = Buffer.from(chunk.base64, 'base64');
+  assert.equal(records.length, 16);
+  assert.equal(records.readUIntLE(8, 6), 500_000);
+  assert.equal(records[15], 0);
+  const commitScore = until(fullPiano, 'pianoScoreCommit');
+  ack(records.length);
+  await commitScore;
+  assert.ok(!pianoEvents.includes('pianoArm'));
+  const fullArm = until(fullPiano, 'pianoArm');
+  ack(records.length, true);
+  assert.deepEqual(await playFull, { ok: true });
+  assert.equal((await fullArm).id, begin.id);
+  const completed = until(rejoined, 'playbackState', state => state.position === 100);
+  fullPiano.emit('deviceStatus', { v: 1, id: begin.id, state: 'ended', positionUs: 500_000 });
+  await completed;
+  assert.ok(!pianoEvents.includes('pianoBatch'));
+
   assert.equal((await fetch(api + 'crud/' + song.id, { method: 'DELETE' })).status, 200);
   assert.equal((await fetch(tilesUrl)).status, 404);
 });
