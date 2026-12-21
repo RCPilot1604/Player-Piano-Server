@@ -62,7 +62,7 @@ async function start({
     socket.emit('playbackState', playback.snapshot());
     socket.on('getPlaybackState', () => socket.emit('playbackState', playback.snapshot()));
     socket.on('deviceHello', data => {
-      if (data?.v !== VERSION || !playback.attach(socket, data.freePlay === true)) {
+      if (data?.v !== VERSION || !playback.attach(socket, data.freePlay === true, data.fullSong === 1)) {
         socket.emit('deviceRejected', { v: VERSION });
         socket.disconnect();
         return;
@@ -70,7 +70,7 @@ async function start({
       socket.data.acousticCalibration = data.acousticCalibration;
       socket.data.waveformCalibration = data.waveformCalibration;
       socket.leave('browser');
-      socket.emit('deviceWelcome', { v: VERSION });
+      socket.emit('deviceWelcome', { v: VERSION, ...(data.fullSong === 1 ? { fullSong: 1 } : {}) });
     });
     socket.on('deviceStatus', data => playback.deviceStatus(socket, data));
     socket.on('deviceClock', data => {

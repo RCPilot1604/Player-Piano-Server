@@ -29,3 +29,19 @@ A held key uses the lead tile color and a moving highlight until release. With r
 The renderer uses the score schedule passed to the WebSocket batch sender. `GET /api/visualization/tiles/:revision` returns `{revision, tiles}` for the current score. Each tile carries `note`, `startMs`, `endMs`, `velocity` and `track`. The transport schedule omits track metadata, so these tiles use track 0. Replacing or unloading the score invalidates the previous revision.
 
 The additive `playbackState.visualization` contains `revision`, `positionMs`, `durationMs`, `startMs`, `epoch` and `playing`. Playing snapshots also carry `throughMs`, the sent-through score position. Tile motion starts when the ESP32 reports `playing`. The canvas and seek slider share one forward-moving browser clock. It corrects its rate between snapshots up to the sent-through position and resets on a new epoch. On a delayed progress report the server can extend the buffer from up to 500 ms of estimated advance, within the device queue capacity. The 1.5 s device timeout still requires a real progress report. New firmware includes its accepted batch sequence and score horizon in status reports for diagnosis. An ESP32 fault can distinguish an exhausted buffer from a missed note deadline. The two canvases share 88-key geometry, horizontal scrolling and a backing store sized for the device pixel ratio. Tile zoom changes the vertical time scale.
+
+## Full-song device playback
+
+The browser controls stay on the existing playback API. A device and server agree to full-song mode with `fullSong: 1` in their v1 hello and welcome. Devices without that agreement use v1 streaming.
+
+The server packs each selected-track revision into ordered eight-byte records. Bytes 0–5 store absolute score microseconds in little-endian order, byte 6 is the MIDI key, and byte 7 is velocity (0 means release). Every message includes v1 and the playback session ID.
+
+| Event | Additional fields |
+| --- | --- |
+| `pianoScoreBegin` | `revision` (UUID), `durationUs`, `count`, `crc32` |
+| `pianoScoreChunk` | `offset` (bytes), `base64` (at most 1 KiB decoded) |
+| `pianoScoreCommit` | None |
+| `deviceScoreStatus` | `next` (bytes accepted), `ready`, optional `error` and `availableBytes` |
+| `pianoPrepare` | Existing fields plus `revision` for a committed score |
+
+The device acknowledges begin after allocating RAM or finding a committed score with matching metadata. It acknowledges each append cumulatively. The server keeps at most four chunks outstanding and commits after all bytes are acknowledged. A cached score replies ready to begin. The server completes the existing calibration exchange before prepare and arm. After arm, the device runs the score from its clock and the server sends heartbeats and user controls. A stalled transfer or cancelled session discards partial data. An oversized score returns a capacity error before playback.
