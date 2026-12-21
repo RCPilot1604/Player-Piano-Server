@@ -14,6 +14,8 @@ The browser commands are `loadMidi`, `play`, `pause`, `seek` (numeric percent), 
 
 The Calibration link in the page header opens the panel served at /calibration by the backend. It captures mono audio in the browser with software gain, noise suppression and echo cancellation disabled. An AudioWorklet computes short K-weighted energy frames. The browser sends only strike measurements and trial decisions. The server coordinates one calibration run at a time and persists manual limits, raw phase measurements, the current loudness fit and bounceback outcomes in acoustic-calibration.json by default.
 
+The OTA Upload buttons in both browser headers open the piano's LAN HTTPS updater directly at `https://192.168.0.136:8443/`. The existing OTA API can still redirect callers using the address of the registered device.
+
 The ESP32 advertises acoustic calibration during registration. The server adds a compact per-key profile to playback preparation when supported, preserving the existing MIDI timing and velocity fields. The ESP32 applies the current volume to the per-key inverse loudness lookup as it schedules strikes. Firmware without that capability continues to use its local settings.
 
 See the [verification document](verification.md) for setup, the wire contract, the tested repository revisions, and the bench procedure.
