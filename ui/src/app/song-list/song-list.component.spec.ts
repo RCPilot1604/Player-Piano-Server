@@ -36,6 +36,7 @@ describe('SongListComponent', () => {
     fixture.detectChanges();
     TestBed.inject(HttpTestingController).expectOne(req => req.url.endsWith('/api/crud')).flush([]);
     TestBed.inject(HttpTestingController).expectOne(req => req.url.endsWith('/api/categories')).flush([]);
+    TestBed.inject(HttpTestingController).expectOne(req => req.url.endsWith('/api/playlists')).flush([]);
   });
 
   it('should create', () => {
@@ -56,6 +57,29 @@ describe('SongListComponent', () => {
     expect(component.visibleSongs).toEqual([alpha, beta]);
   });
 
+  it('offers the existing edit and delete actions for a MAESTRO song', () => {
+    const song = {
+      id: 13, title: 'Prelude', composer: 'Bach', category: 'Classical',
+      midiPath: 'catalog/maestro-v3.0.0/2018/prelude.midi',
+      catalog: {
+        dataset: 'MAESTRO v3.0.0', attribution: 'Google LLC and the International Piano-e-Competition',
+        url: 'https://magenta.withgoogle.com/datasets/maestro', license: 'CC BY-NC-SA 4.0',
+        licenseUrl: 'https://creativecommons.org/licenses/by-nc-sa/4.0/', year: 2018,
+      },
+    };
+    const editSong = spyOn(component, 'openEditSongDialog');
+    const deleteSong = spyOn(component, 'deleteSong');
+    component.songs = [song];
+    component.search('', 'all');
+    fixture.detectChanges();
+
+    const element: HTMLElement = fixture.nativeElement;
+    element.querySelector<HTMLButtonElement>('button[aria-label="Edit Prelude"]')!.click();
+    element.querySelector<HTMLButtonElement>('button[aria-label="Delete Prelude"]')!.click();
+    expect(editSong).toHaveBeenCalledOnceWith(song);
+    expect(deleteSong).toHaveBeenCalledOnceWith(song);
+  });
+
   it('renders the server selection and sends pause for shared playback', () => {
     const song = { id: 1, title: 'Fixture', composer: 'Test', category: 'Test', midiPath: './assets/midi/fixture.mid' };
     state.next({ song, tracks: [], selectedTracks: [], state: 'playing', volume: 56, position: 12, deviceConnected: true, error: null });
@@ -65,6 +89,37 @@ describe('SongListComponent', () => {
       .find(button => button.textContent?.trim() === 'Pause');
     pause?.click();
     expect(emit).toHaveBeenCalledWith('pause', '');
+  });
+
+  it('sends the viewport time when opening a song or playlist and toggles standalone loop', () => {
+    const song = { id: 1, title: 'Fixture', composer: 'Test', category: 'Test', midiPath: 'fixture.mid' };
+    const element: HTMLElement = fixture.nativeElement;
+    const height = element.querySelector<HTMLCanvasElement>('.notes')!.clientHeight;
+    const paddingUs = Math.round(height / 0.2 * 1000);
+    component.songs = [song];
+    component.search('', 'all');
+    fixture.detectChanges();
+    element.querySelector<HTMLButtonElement>('app-song button')!.click();
+    expect(emit).toHaveBeenCalledWith('loadMidi', { midiPath: song.midiPath, paddingUs });
+    component.playPlaylist({ id: 5, shuffle: true, loop: false });
+    expect(emit).toHaveBeenCalledWith('playPlaylist', { id: 5, shuffle: true, loop: false, paddingUs });
+
+    const playback: PlaybackState = { song, tracks: [], selectedTracks: [], state: 'paused',
+      volume: 50, position: 0, deviceConnected: true, error: null };
+    state.next(playback);
+    fixture.detectChanges();
+    const loop = element.querySelector<HTMLButtonElement>('.transport button[aria-pressed]')!;
+    expect(loop.getAttribute('aria-pressed')).toBe('false');
+    loop.click();
+    expect(emit).toHaveBeenCalledWith('setSongLoop', true);
+    state.next({ ...playback, songLoop: true });
+    fixture.detectChanges();
+    expect(loop.getAttribute('aria-pressed')).toBe('true');
+    loop.click();
+    expect(emit).toHaveBeenCalledWith('setSongLoop', false);
+    state.next({ ...playback, playlist: { id: 5, name: 'Set', shuffle: false, loop: true, track: 1, count: 1, loading: false } });
+    fixture.detectChanges();
+    expect(element.querySelector('.transport button[aria-pressed]')).toBeNull();
   });
 
   it('sends free play press and cancel with no selected song and disables keys during playback', () => {

@@ -13,6 +13,8 @@
       <button type="button" (click)="openAddSongDialog()">Add song</button>
       <a class="player-jump" href="#piano-player">Player</a>
     </div>
+    <app-playlists [songs]="songs" [deviceConnected]="playback?.deviceConnected === true"
+      (playRequested)="playPlaylist($event)"></app-playlists>
     <form class="search" (ngSubmit)="search(filter.value, filterMode.value)">
       <label for="song-search" class="visually-hidden">Search songs</label>
       <input id="song-search" type="search" placeholder="Search songs" #filter>
@@ -33,7 +35,7 @@
     <ul *ngIf="visibleSongs.length; else noResults" class="songs" aria-label="Songs">
       <li *ngFor="let entry of visibleSongs">
         <app-song [song]="entry" [selected]="entry.id === playback?.song?.id" (songClicked)="onSongClicked($event)"></app-song>
-        <div class="song-actions" *ngIf="!entry.catalog">
+        <div class="song-actions">
           <button type="button" (click)="openEditSongDialog(entry)" [attr.aria-label]="'Edit ' + entry.title">Edit</button>
           <button type="button" (click)="deleteSong(entry)" [attr.aria-label]="'Delete ' + entry.title">Delete</button>
         </div>

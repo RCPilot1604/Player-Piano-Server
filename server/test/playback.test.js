@@ -44,6 +44,33 @@ test('seek starts a new session and accepts only the new device status', async (
   assert.equal(sent.at(-1).volume, 0);
 });
 
+test('pausing between playlist tracks leaves the next song selected without arming the piano', async () => {
+  const songs = [{ id: 1, midiPath: 'one.mid' }, { id: 2, midiPath: 'two.mid' }];
+  const score = song => ({ song, events: [[0, 60, 80], [500_000, 60, 0]], durationUs: 500_000 });
+  let finishLoading;
+  const nextSong = new Promise(resolve => { finishLoading = resolve; });
+  const armed = [];
+  const piano = { emit(name, value) { if (name === 'pianoArm') armed.push(value.id); } };
+  const playback = new Playback({
+    loadPlaylist: async () => ({ playlist: { name: 'Set' }, songs }),
+    load: async file => file === songs[0].midiPath ? score(songs[0]) : nextSong,
+  }, () => {});
+  playback.attach(piano);
+  await playback.startPlaylist({ id: 1 });
+  playback.deviceStatus(piano, { v: 1, id: armed[0], state: 'ended' });
+  assert.equal(playback.snapshot().playlist.loading, true);
+  playback.pause();
+  finishLoading(score(songs[1]));
+  await new Promise(resolve => setImmediate(resolve));
+  const paused = playback.snapshot();
+  assert.equal(paused.song.id, 2);
+  assert.equal(paused.state, 'paused');
+  assert.equal(paused.playlist.loading, false);
+  assert.equal(armed.length, 1);
+  playback.play();
+  assert.equal(armed.length, 2);
+});
+
 test('no heartbeat progress stops a session and disconnect clears the device', async () => {
   const { playback, piano, sent, tick } = setup();
   playback.attach(piano);

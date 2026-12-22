@@ -92,7 +92,11 @@ async function start({
     });
 
     const controls = {
-      loadMidi: value => playback.load(value),
+      loadMidi: value => typeof value === 'string'
+        ? playback.load(value)
+        : playback.load(value?.midiPath, null, value?.paddingUs),
+      setSongLoop: value => playback.setSongLoop(value),
+      playPlaylist: value => playback.startPlaylist(value),
       selectTracks: value => playback.selectTracks(value),
       play: value => playback.play(value?.clientPlayEpochUs),
       pause: () => playback.pause(),
@@ -147,7 +151,35 @@ async function start({
     async deleteSong(id) {
       const removed = await library.removeSong(Number(id));
       playback.unloadSong(removed);
+      io.to('browser').emit('playlistsChanged');
       return removed;
+    }
+
+    playlists() {
+      return library.playlists();
+    }
+
+    playlist(id) {
+      return library.getPlaylist(Number(id));
+    }
+
+    async addPlaylist(body) {
+      const playlist = await library.addPlaylist(body);
+      io.to('browser').emit('playlistsChanged');
+      return playlist;
+    }
+
+    async updatePlaylist(id, body) {
+      const playlist = await library.updatePlaylist(Number(id), body);
+      io.to('browser').emit('playlistsChanged');
+      return playlist;
+    }
+
+    async deletePlaylist(id) {
+      const playlist = await library.removePlaylist(Number(id));
+      playback.removePlaylist(playlist.id);
+      io.to('browser').emit('playlistsChanged');
+      return playlist;
     }
 
     async midi(id) {
@@ -166,6 +198,11 @@ async function start({
     ['updateSong', Patch('crud/:id'), Param('id'), Body()],
     ['deleteSong', Delete('crud/:id'), Param('id')],
     ['midi', Get('crud/:id/midi'), Param('id')],
+    ['playlists', Get('playlists')],
+    ['playlist', Get('playlists/:id'), Param('id')],
+    ['addPlaylist', Post('playlists'), Body()],
+    ['updatePlaylist', Patch('playlists/:id'), Param('id'), Body()],
+    ['deletePlaylist', Delete('playlists/:id'), Param('id')],
   ];
   for (const [name, route, argument, secondArgument] of routes) {
     const prototype = LibraryController.prototype;

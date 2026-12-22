@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { BadRequestException, NotFoundException } = require('@nestjs/common');
-const { readTimeline } = require('./midi');
+const { readTimeline, viewportPadding } = require('./midi');
 const { MAESTRO_VERSION, MAESTRO_ATTRIBUTION, readMaestro, maestroPath } = require('./maestro');
 
 const MAX_MIDI_BYTES = 2 * 1024 * 1024;
@@ -121,6 +121,9 @@ class Library {
     return this.update(data => {
       const index = data.songs.findIndex(song => song.id === id);
       if (index === -1) throw new NotFoundException('Unknown song');
+      for (const playlist of data.playlists ?? []) {
+        playlist.songIds = playlist.songIds.filter(songId => songId !== id);
+      }
       // Keep the MIDI file for recovery and any references outside this library.
       return data.songs.splice(index, 1)[0];
     });
@@ -133,13 +136,55 @@ class Library {
     return this.update(data => {
       const song = data.songs.find(entry => entry.id === id);
       if (!song) throw new NotFoundException('Unknown song');
-      if (song.catalog) throw new BadRequestException('Catalog songs cannot be edited');
       if (!data.categories.some(entry => entry.name === category)) {
         throw new BadRequestException('Unknown category');
       }
       Object.assign(song, { title, composer, category });
       return song;
     });
+  }
+
+  async playlists() {
+    return (await this.read()).playlists ?? [];
+  }
+
+  async getPlaylist(id) {
+    return findPlaylist(await this.read(), id);
+  }
+
+  addPlaylist(body) {
+    return this.update(data => {
+      const details = playlistDetails(data, { songIds: [], ...body });
+      const playlists = data.playlists ??= [];
+      const id = Math.max(data.nextPlaylistId ?? 1, nextId(playlists));
+      const playlist = { id, ...details };
+      playlists.push(playlist);
+      data.nextPlaylistId = id + 1;
+      return playlist;
+    });
+  }
+
+  updatePlaylist(id, body) {
+    return this.update(data => {
+      const playlist = findPlaylist(data, id);
+      Object.assign(playlist, playlistDetails(data, { ...playlist, ...body }));
+      return playlist;
+    });
+  }
+
+  removePlaylist(id) {
+    return this.update(data => {
+      const removed = findPlaylist(data, id);
+      data.playlists = data.playlists.filter(playlist => playlist !== removed);
+      return removed;
+    });
+  }
+
+  async loadPlaylist(id) {
+    const data = await this.read();
+    const playlist = findPlaylist(data, id);
+    const songs = new Map(data.songs.map(song => [song.id, song]));
+    return { playlist, songs: playlist.songIds.map(songId => songs.get(songId)).filter(Boolean) };
   }
 
   async midi(song, { validateCatalog = true } = {}) {
@@ -174,15 +219,31 @@ class Library {
     }
   }
 
-  async load(midiPath) {
+  async load(midiPath, paddingUs) {
     const song = (await this.read()).songs.find(item => item.midiPath === midiPath);
     if (!song) throw new NotFoundException('Unknown song');
-    return { song, ...readTimeline(await this.midi(song, { validateCatalog: false })) };
+    return { song, ...readTimeline(await this.midi(song, { validateCatalog: false }), viewportPadding(paddingUs)) };
   }
 }
 
 function nextId(items) {
   return items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+}
+
+function findPlaylist(data, id) {
+  const playlist = data.playlists?.find(entry => entry.id === id);
+  if (!playlist) throw new NotFoundException('Unknown playlist');
+  return playlist;
+}
+
+function playlistDetails(data, body) {
+  const name = requiredText(body?.name, 'Playlist name');
+  const songIds = body?.songIds;
+  if (!Array.isArray(songIds)) throw new BadRequestException('Playlist songs must be an array of song IDs');
+  const knownIds = new Set(data.songs.map(song => song.id));
+  if (songIds.some(id => !knownIds.has(id))) throw new BadRequestException('Playlist contains an unknown song');
+  if (new Set(songIds).size !== songIds.length) throw new BadRequestException('Playlist contains a duplicate song');
+  return { name, songIds };
 }
 
 function requiredText(value, label) {

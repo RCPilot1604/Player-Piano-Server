@@ -2,12 +2,20 @@ const { parseMidi } = require('midi-file');
 
 const DEFAULT_TEMPO = 500_000;
 const MAX_SCORE_US = 24 * 60 * 60 * 1_000_000;
+const DEFAULT_PADDING_US = 2_000_000;
+
+function viewportPadding(value = DEFAULT_PADDING_US) {
+  if (!Number.isSafeInteger(value) || value <= 0 || value > 30_000_000) {
+    throw new Error('Invalid piano roll viewport duration');
+  }
+  return value;
+}
 
 // MIDI tracks and channels can layer the same pitch, but the piano has one
 // actuator per pitch. Collapse simultaneous voices before they reach its
 // single-key scheduler. A release and strike at the same instant remains a
 // retrigger, even when another voice is sustaining that key.
-function sanitizeNotes(events) {
+function sanitizeNotes(events, releaseAtUs) {
   const groups = new Map();
   for (const [at, note, velocity] of events) {
     const key = `${at}:${note}`;
@@ -26,16 +34,19 @@ function sanitizeNotes(events) {
   const result = [];
   for (const { at, note, on, off, velocity } of groups.values()) {
     const before = active.get(note) ?? 0;
-    const after = Math.max(0, before + on - off);
+    const after = at === releaseAtUs ? 0 : Math.max(0, before + on - off);
     if (before && (!after || (on && off))) result.push([at, note, 0]);
     if (after && (!before || (on && off))) result.push([at, note, velocity]);
     if (after) active.set(note, after);
     else active.delete(note);
   }
+  if (releaseAtUs !== undefined) {
+    for (const note of active.keys()) result.push([releaseAtUs, note, 0]);
+  }
   return result;
 }
 
-function readTimeline(bytes) {
+function readTimeline(bytes, paddingUs = 0) {
   // Validate chunk boundaries before passing untrusted lengths to the parser.
   if (bytes.length < 14 || bytes.toString('ascii', 0, 4) !== 'MThd' || bytes.readUInt32BE(4) !== 6) {
     throw new Error('Expected a Standard MIDI File header');
@@ -101,13 +112,20 @@ function readTimeline(bytes) {
       if (event.microsecondsPerBeat < 1) throw new Error('Invalid MIDI tempo');
       tempo = event.microsecondsPerBeat;
     } else if (event.noteNumber >= 21 && event.noteNumber <= 108) {
-      const noteEvent = [timeUs, event.noteNumber, event.type === 'noteOff' ? 0 : event.velocity];
+      const noteEvent = [timeUs + paddingUs, event.noteNumber, event.type === 'noteOff' ? 0 : event.velocity];
       events.push(noteEvent);
       trackEvents.push([...noteEvent, index]);
     }
   }
 
-  return { events: sanitizeNotes(events), trackEvents, tracks: trackInfo, durationUs: advance(endTick) };
+  const contentEndUs = advance(endTick) + paddingUs;
+  const durationUs = contentEndUs + paddingUs;
+  if (durationUs > MAX_SCORE_US) throw new Error('MIDI duration with viewport padding exceeds 24 hours');
+  return {
+    events: sanitizeNotes(events, paddingUs ? contentEndUs : undefined),
+    trackEvents, tracks: trackInfo, durationUs,
+    ...(paddingUs ? { contentEndUs, paddingUs } : {}),
+  };
 }
 
-module.exports = { readTimeline, sanitizeNotes };
+module.exports = { readTimeline, sanitizeNotes, viewportPadding };

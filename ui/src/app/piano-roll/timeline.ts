@@ -8,6 +8,8 @@ export interface Tile {
 
 export interface VisualizationState {
   revision: string | null;
+  timelineId?: string | null;
+  paddingMs?: number;
   positionMs: number;
   durationMs: number;
   startMs: number;
