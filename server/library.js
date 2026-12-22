@@ -133,7 +133,6 @@ class Library {
     return this.update(data => {
       const song = data.songs.find(entry => entry.id === id);
       if (!song) throw new NotFoundException('Unknown song');
-      if (song.catalog) throw new BadRequestException('Catalog songs cannot be edited');
       if (!data.categories.some(entry => entry.name === category)) {
         throw new BadRequestException('Unknown category');
       }

@@ -63,18 +63,39 @@ test('MAESTRO shares CRUD and playback with installed MIDI, preserving import id
   browser.emit('getPlaybackState');
   assert.equal((await state).song.id, 13);
 
+  const edits = { title: 'Edited Prelude', composer: 'J. S. Bach', category: 'Jazz' };
+  const patchSong = body => fetch(api('crud/13'), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await patchSong({ ...edits, category: 'Unknown' })).status, 400);
+  const editedState = new Promise(resolve => browser.once('playbackState', resolve));
+  const edited = { ...imported[1], ...edits };
+  const response = await patchSong(edits);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), edited);
+  assert.deepEqual((await editedState).song, edited);
+
   assert.equal((await fetch(api('crud/15'), { method: 'DELETE' })).status, 200);
   browser.disconnect();
   await app.close();
-  const db = JSON.parse(await fs.readFile(database, 'utf8'));
-  db.songs[1].title = 'Edited';
-  await fs.writeFile(database, JSON.stringify(db));
   app = await start(options);
+  assert.deepEqual(await list(), [imported[0], edited, imported[2]]);
+
   browser = io('http://127.0.0.1:' + app.socketPort, { transports: ['websocket'], reconnection: false });
-  assert.deepEqual((await list()).map(song => [song.id, song.title]), [[12, 'Uploaded'], [13, 'Edited'], [14, 'Prelude']]);
+  assert.deepEqual(await browser.timeout(2000).emitWithAck('loadMidi', edited.midiPath), { ok: true });
+  const unloaded = new Promise(resolve => browser.once('playbackState', resolve));
+  assert.equal((await fetch(api('crud/13'), { method: 'DELETE' })).status, 200);
+  assert.equal((await unloaded).song, null);
+  assert.equal((await fetch(api('crud/13/midi'))).status, 404);
+  assert.deepEqual(await fs.readFile(path.join(folder, 'second.midi')), midi);
   browser.disconnect();
+  await app.close();
+  app = await start(options);
+  assert.deepEqual(await list(), [imported[0], imported[2]]);
   await app.close();
   await fs.writeFile(path.join(catalog, 'maestro-v3.0.0.json'), 'invalid metadata');
   app = await start(options);
-  assert.equal((await list()).length, 3);
+  assert.deepEqual(await list(), [imported[0], imported[2]]);
 });

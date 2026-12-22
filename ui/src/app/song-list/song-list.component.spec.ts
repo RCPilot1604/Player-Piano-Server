@@ -56,6 +56,29 @@ describe('SongListComponent', () => {
     expect(component.visibleSongs).toEqual([alpha, beta]);
   });
 
+  it('offers the existing edit and delete actions for a MAESTRO song', () => {
+    const song = {
+      id: 13, title: 'Prelude', composer: 'Bach', category: 'Classical',
+      midiPath: 'catalog/maestro-v3.0.0/2018/prelude.midi',
+      catalog: {
+        dataset: 'MAESTRO v3.0.0', attribution: 'Google LLC and the International Piano-e-Competition',
+        url: 'https://magenta.withgoogle.com/datasets/maestro', license: 'CC BY-NC-SA 4.0',
+        licenseUrl: 'https://creativecommons.org/licenses/by-nc-sa/4.0/', year: 2018,
+      },
+    };
+    const editSong = spyOn(component, 'openEditSongDialog');
+    const deleteSong = spyOn(component, 'deleteSong');
+    component.songs = [song];
+    component.search('', 'all');
+    fixture.detectChanges();
+
+    const element: HTMLElement = fixture.nativeElement;
+    element.querySelector<HTMLButtonElement>('button[aria-label="Edit Prelude"]')!.click();
+    element.querySelector<HTMLButtonElement>('button[aria-label="Delete Prelude"]')!.click();
+    expect(editSong).toHaveBeenCalledOnceWith(song);
+    expect(deleteSong).toHaveBeenCalledOnceWith(song);
+  });
+
   it('renders the server selection and sends pause for shared playback', () => {
     const song = { id: 1, title: 'Fixture', composer: 'Test', category: 'Test', midiPath: './assets/midi/fixture.mid' };
     state.next({ song, tracks: [], selectedTracks: [], state: 'playing', volume: 56, position: 12, deviceConnected: true, error: null });

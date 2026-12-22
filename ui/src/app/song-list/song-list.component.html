@@ -33,7 +33,7 @@
     <ul *ngIf="visibleSongs.length; else noResults" class="songs" aria-label="Songs">
       <li *ngFor="let entry of visibleSongs">
         <app-song [song]="entry" [selected]="entry.id === playback?.song?.id" (songClicked)="onSongClicked($event)"></app-song>
-        <div class="song-actions" *ngIf="!entry.catalog">
+        <div class="song-actions">
           <button type="button" (click)="openEditSongDialog(entry)" [attr.aria-label]="'Edit ' + entry.title">Edit</button>
           <button type="button" (click)="deleteSong(entry)" [attr.aria-label]="'Delete ' + entry.title">Delete</button>
         </div>
