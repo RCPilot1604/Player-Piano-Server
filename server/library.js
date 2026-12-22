@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { BadRequestException, NotFoundException } = require('@nestjs/common');
-const { readTimeline } = require('./midi');
+const { readTimeline, viewportPadding } = require('./midi');
 const { MAESTRO_VERSION, MAESTRO_ATTRIBUTION, readMaestro, maestroPath } = require('./maestro');
 
 const MAX_MIDI_BYTES = 2 * 1024 * 1024;
@@ -219,10 +219,10 @@ class Library {
     }
   }
 
-  async load(midiPath) {
+  async load(midiPath, paddingUs) {
     const song = (await this.read()).songs.find(item => item.midiPath === midiPath);
     if (!song) throw new NotFoundException('Unknown song');
-    return { song, ...readTimeline(await this.midi(song, { validateCatalog: false })) };
+    return { song, ...readTimeline(await this.midi(song, { validateCatalog: false }), viewportPadding(paddingUs)) };
   }
 }
 

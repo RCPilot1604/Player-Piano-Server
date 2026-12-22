@@ -23,6 +23,12 @@ On `codex/songs-crud-update`, `npm --prefix server test` passed all 41 tests on 
 
 On Node.js 24.24.0, `ng test --no-watch --no-progress --browsers=ChromeHeadless` passed all 15 tests, including the playlist editor, song reordering, shuffle and loop controls, and delete confirmation. `ng build --configuration production --source-map=false` passed with the existing initial-bundle budget warning. Use a disposable library with at least two MIDI files to check playlists locally. In the Song library, open **Playlists**, create a playlist, add and reorder the songs, then try it with **Shuffle** and **Loop**. The player shows the current position in the playlist.
 
+## Single-song loop and viewport padding
+
+On `codex/songs-crud-update` with Node.js 22.15.0, `npm --prefix server test` passed all 42 tests. The Socket.IO integration checks the padded tile and device timestamps, two cached full-score repeats from position zero, and stopping at the end after turning loop off. A disposable streaming-piano smoke test used 2.4 seconds at each end, verified both complete passes, and finished paused after loop was disabled. The unchanged native firmware buffer test passed with MSVC using the command below.
+
+On Node.js 24.24.0, `ng test --no-watch --no-progress --browsers=ChromeHeadless` passed all 17 tests and `ng build --configuration production --source-map=false` passed with the existing initial-bundle budget warning. The browser tests verify the loop button, the viewport timing sent to the server, and a tile entering through the top of the canvas before and after resizing.
+
 ## Reproduce the build
 
 Use Node.js 22. From the server repository, run `npm --prefix server ci` and `npm --prefix ui ci`. The new backend has its own lockfile under `server/` so older tracked dependencies at the repository root are independent of the application.

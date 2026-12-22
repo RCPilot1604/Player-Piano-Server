@@ -92,7 +92,10 @@ async function start({
     });
 
     const controls = {
-      loadMidi: value => playback.load(value),
+      loadMidi: value => typeof value === 'string'
+        ? playback.load(value)
+        : playback.load(value?.midiPath, null, value?.paddingUs),
+      setSongLoop: value => playback.setSongLoop(value),
       playPlaylist: value => playback.startPlaylist(value),
       selectTracks: value => playback.selectTracks(value),
       play: value => playback.play(value?.clientPlayEpochUs),

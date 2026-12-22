@@ -32,6 +32,8 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   private frame: number | null = null;
   private initialized = false;
   private zoom = 1;
+  private timelineId: string | null = null;
+  private timelineZoom = 1;
   private centeredOnMobile = false;
   private trackColors = colors;
   private guideColor = '#9bc9f52b';
@@ -61,6 +63,11 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   ngOnChanges() {
     if (!this.freePlayAvailable) this.releaseAllKeys();
     this.clock.update(this.state, performance.now());
+    const timelineId = this.state?.timelineId ?? null;
+    if (timelineId !== this.timelineId) {
+      this.timelineId = timelineId;
+      this.timelineZoom = this.zoom;
+    }
     const revision = this.state?.revision ?? null;
     if (revision !== this.subscribedRevision) {
       this.tilesRequest?.unsubscribe();
@@ -88,6 +95,17 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
   setZoom(value: string) {
     this.zoom = Number(value);
     this.invalidate();
+  }
+
+  viewportPaddingUs() {
+    const height = this.roll.nativeElement.clientHeight;
+    if (!height) return undefined;
+    return Math.min(30_000_000, Math.round(height / this.tileScale(height) * 1000));
+  }
+
+  private tileScale(height: number) {
+    const paddingMs = this.state?.paddingMs;
+    return paddingMs ? height / paddingMs * (this.zoom / this.timelineZoom) : 0.2 * this.zoom;
   }
 
   pressKey(event: PointerEvent) {
@@ -182,7 +200,7 @@ export class PianoRollComponent implements OnChanges, AfterViewInit, OnDestroy {
     }
     const left = viewport.scrollLeft;
     const right = left + viewport.clientWidth;
-    const scale = 0.2 * this.zoom;
+    const scale = this.tileScale(roll.height);
     const horizon = position + roll.height / scale;
     const playing = this.clock.advancing(now);
     const start = this.state?.startMs ?? 0;

@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, OnInit, output } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { catchError, EMPTY, merge, startWith, Subject, switchMap } from 'rxjs';
@@ -23,6 +23,7 @@ interface Playlist {
 export class PlaylistsComponent implements OnInit {
   readonly songs = input.required<SongEntry[]>();
   readonly deviceConnected = input(false);
+  readonly playRequested = output<{ id: number; shuffle: boolean; loop: boolean }>();
   readonly songsById = computed(() => new Map(this.songs().map(song => [song.id, song])));
   private readonly http = inject(HttpClient);
   private readonly socket = inject(WebsocketService);
@@ -138,7 +139,7 @@ export class PlaylistsComponent implements OnInit {
   }
 
   play(playlist: Playlist) {
-    this.socket.emit('playPlaylist', { id: playlist.id, shuffle: this.shuffle, loop: this.loop });
+    this.playRequested.emit({ id: playlist.id, shuffle: this.shuffle, loop: this.loop });
   }
 
   private showError(response: HttpErrorResponse, fallback: string) {

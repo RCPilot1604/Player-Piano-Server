@@ -44,10 +44,15 @@
 }
 <div class="transport" *ngIf="playback as player" [class.volume-only]="!player.song && !player.playlist">
   @if (player.song || player.playlist) {
-    <button class="primary transport-play" type="button" (click)="togglePlayPause()"
-      [disabled]="!player.deviceConnected || (player.playlist?.loading && player.state === 'paused')">
-      {{ player.state === 'paused' ? 'Play' : 'Pause' }}
-    </button>
+    <div class="transport-buttons">
+      <button class="primary transport-play" type="button" (click)="togglePlayPause()"
+        [disabled]="!player.deviceConnected || (player.playlist?.loading && player.state === 'paused')">
+        {{ player.state === 'paused' ? 'Play' : 'Pause' }}
+      </button>
+      @if (player.song && !player.playlist) {
+        <button type="button" (click)="toggleSongLoop()" [attr.aria-pressed]="player.songLoop === true">Loop song</button>
+      }
+    </div>
   }
   @if (player.song) {
     <label class="position">

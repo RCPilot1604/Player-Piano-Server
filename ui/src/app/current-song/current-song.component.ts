@@ -34,6 +34,10 @@ export class CurrentSongComponent {
     }
   }
 
+  toggleSongLoop() {
+    this.socket.emit('setSongLoop', !this.playback?.songLoop);
+  }
+
   setVolume(volume: string) {
     this.socket.emit('volume', volume);
   }

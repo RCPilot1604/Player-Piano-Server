@@ -13,7 +13,8 @@
       <button type="button" (click)="openAddSongDialog()">Add song</button>
       <a class="player-jump" href="#piano-player">Player</a>
     </div>
-    <app-playlists [songs]="songs" [deviceConnected]="playback?.deviceConnected === true"></app-playlists>
+    <app-playlists [songs]="songs" [deviceConnected]="playback?.deviceConnected === true"
+      (playRequested)="playPlaylist($event)"></app-playlists>
     <form class="search" (ngSubmit)="search(filter.value, filterMode.value)">
       <label for="song-search" class="visually-hidden">Search songs</label>
       <input id="song-search" type="search" placeholder="Search songs" #filter>

@@ -70,4 +70,39 @@ describe('PianoRollComponent', () => {
     fixture.destroy();
     http.verify();
   });
+
+  it('draws a padded note entering through the top at the same viewport fraction after resizing', async () => {
+    TestBed.configureTestingModule({
+      imports: [PianoRollComponent],
+      providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(PianoRollComponent);
+    const roll = fixture.nativeElement.querySelector('.notes') as HTMLCanvasElement;
+    const paths = spyOn(roll.getContext('2d')!, 'roundRect').and.callThrough();
+    fixture.componentInstance.setZoom('1.5');
+    const state: VisualizationState = {
+      revision: 'padded', timelineId: 'song', paddingMs: 800, durationMs: 2000,
+      positionMs: 200, startMs: 0, epoch: 1, playing: false,
+    };
+    fixture.componentRef.setInput('state', state);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController).expectOne('/api/visualization/tiles/padded').flush({
+      revision: 'padded', tiles: [{ note: 60, startMs: 800, endMs: 1200, velocity: 80, track: 0 }],
+    });
+
+    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    await frame();
+    let [, top, , height] = paths.calls.mostRecent().args;
+    expect(top).toBe(0);
+    expect(height / roll.clientHeight).toBeCloseTo(0.25);
+    roll.style.height = '350px';
+    paths.calls.reset();
+    fixture.componentRef.setInput('state', { ...state, epoch: 2 });
+    fixture.detectChanges();
+    await frame();
+    [, top, , height] = paths.calls.mostRecent().args;
+    expect(top).toBe(0);
+    expect(height / roll.clientHeight).toBeCloseTo(0.25);
+    fixture.destroy();
+  });
 });

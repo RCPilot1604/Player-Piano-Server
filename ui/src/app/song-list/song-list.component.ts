@@ -107,7 +107,11 @@ export class SongListComponent implements AfterViewInit {
   }
 
   onSongClicked(song: SongEntry) {
-    this.websocket.emit('loadMidi', song.midiPath);
+    this.websocket.emit('loadMidi', { midiPath: song.midiPath, paddingUs: this.pianoRoll?.viewportPaddingUs() });
+  }
+
+  playPlaylist(options: { id: number; shuffle: boolean; loop: boolean }) {
+    this.websocket.emit('playPlaylist', { ...options, paddingUs: this.pianoRoll?.viewportPaddingUs() });
   }
 
   openAddSongDialog(): void {

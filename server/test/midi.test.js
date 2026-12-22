@@ -36,6 +36,19 @@ test('track names and source indexes survive a tempo-only track', () => {
   assert.deepEqual(score.trackEvents.map(event => event[3]), [1, 2, 1, 2]);
 });
 
+test('viewport padding keeps the original MIDI rests and releases held keys before the tail', () => {
+  const score = readTimeline(encode(
+    [on(240, 60), off(480, 60), on(0, 64), on(480, 65), end],
+  ), 2_400_000);
+  assert.equal(score.paddingUs, 2_400_000);
+  assert.equal(score.contentEndUs, 3_650_000);
+  assert.equal(score.durationUs, 6_050_000);
+  assert.deepEqual(score.events, [
+    [2_650_000, 60, 80], [3_150_000, 60, 0], [3_150_000, 64, 80], [3_650_000, 64, 0],
+  ]);
+  assert.deepEqual(score.trackEvents[0], [2_650_000, 60, 80, 0]);
+});
+
 test('overlapping voices become one physical key while a same-tick repeat survives', () => {
   const score = readTimeline(encode([on(0, 60), on(5, 60), off(8, 60), on(0, 60), off(0, 60), end]));
   assert.deepEqual(score.events, [[0, 60, 80], [13541, 60, 0], [13541, 60, 80]]);

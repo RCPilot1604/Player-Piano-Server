@@ -108,9 +108,13 @@ test('two browsers and a device exchange song playback and free play over real W
   assert.deepEqual(await mute, { v: 1, id: 0 });
   await browser1.emitWithAck('volume', 81);
   const selected = until(observer, 'playbackState', state => state.song?.id === song.id);
-  browser1.emit('loadMidi', song.midiPath);
+  const paddingUs = 400_000;
+  const durationUs = 500_000 + 2 * paddingUs;
+  browser1.emit('loadMidi', { midiPath: song.midiPath, paddingUs });
   const snapshot = await selected;
   assert.equal(snapshot.song.title, 'Renamed fixture');
+  assert.equal(snapshot.visualization.paddingMs, 400);
+  assert.equal(snapshot.visualization.durationMs, 1300);
   const renamedWhileSelected = until(observer, 'playbackState', state => state.song?.title === 'Live rename');
   assert.equal((await fetch(api + 'crud/' + song.id, {
     method: 'PATCH', headers: { 'content-type': 'application/json' },
@@ -120,7 +124,7 @@ test('two browsers and a device exchange song playback and free play over real W
   const tilesUrl = api + 'visualization/tiles/' + snapshot.visualization.revision;
   const tilePayload = await (await fetch(tilesUrl)).json();
   assert.equal(tilePayload.revision, snapshot.visualization.revision);
-  assert.deepEqual(tilePayload.tiles, [{ note: 60, startMs: 0, endMs: 500, velocity: 80, track: 0 }]);
+  assert.deepEqual(tilePayload.tiles, [{ note: 60, startMs: 400, endMs: 900, velocity: 80, track: 0 }]);
   const prepare = until(piano, 'pianoPrepare');
   const arm = until(piano, 'pianoArm');
   const batch = until(piano, 'pianoBatch');
@@ -130,7 +134,8 @@ test('two browsers and a device exchange song playback and free play over real W
   assert.deepEqual(await takeover, { v: 1, id: 0 });
   const command = await prepare;
   await arm;
-  assert.deepEqual((await batch).events, [[0, 60, 80], [500_000, 60, 0]]);
+  assert.equal(command.durationUs, durationUs);
+  assert.deepEqual((await batch).events, [[400_000, 60, 80], [900_000, 60, 0]]);
   const playing = until(observer, 'playbackState', state => state.state === 'playing');
   piano.emit('deviceStatus', { v: 1, id: command.id, state: 'playing', positionUs: 0 });
   assert.equal((await playing).freePlayAvailable, false);
@@ -173,6 +178,7 @@ test('two browsers and a device exchange song playback and free play over real W
   const playFull = browser1.timeout(2500).emitWithAck('play', {});
   const begin = await beginScore;
   assert.equal(begin.revision, snapshot.visualization.revision);
+  assert.equal(begin.durationUs, durationUs);
   assert.equal(begin.count, 2);
   const firstChunk = until(fullPiano, 'pianoScoreChunk');
   const ack = (next, ready = false) => fullPiano.emit('deviceScoreStatus', {
@@ -182,7 +188,8 @@ test('two browsers and a device exchange song playback and free play over real W
   const chunk = await firstChunk;
   const records = Buffer.from(chunk.base64, 'base64');
   assert.equal(records.length, 16);
-  assert.equal(records.readUIntLE(8, 6), 500_000);
+  assert.equal(records.readUIntLE(0, 6), 400_000);
+  assert.equal(records.readUIntLE(8, 6), 900_000);
   assert.equal(records[15], 0);
   const commitScore = until(fullPiano, 'pianoScoreCommit');
   ack(records.length);
@@ -192,9 +199,29 @@ test('two browsers and a device exchange song playback and free play over real W
   ack(records.length, true);
   assert.deepEqual(await playFull, { ok: true });
   assert.equal((await fullArm).id, begin.id);
+  const loopEnabled = until(rejoined, 'playbackState', state => state.songLoop);
+  assert.deepEqual(await browser1.emitWithAck('setSongLoop', true), { ok: true });
+  await loopEnabled;
+  let session = begin;
+  for (let repeat = 0; repeat < 2; repeat++) {
+    const nextScore = until(fullPiano, 'pianoScoreBegin');
+    fullPiano.emit('deviceStatus', { v: 1, id: session.id, state: 'ended', positionUs: durationUs });
+    const next = await nextScore;
+    assert.notEqual(next.id, session.id);
+    assert.equal(next.revision, begin.revision);
+    const nextPrepare = until(fullPiano, 'pianoPrepare');
+    const nextArm = until(fullPiano, 'pianoArm');
+    fullPiano.emit('deviceScoreStatus', { v: 1, id: next.id, next: records.length, ready: true });
+    assert.equal((await nextPrepare).positionUs, 0);
+    assert.equal((await nextArm).id, next.id);
+    session = next;
+  }
+  const loopDisabled = until(rejoined, 'playbackState', state => !state.songLoop);
+  assert.deepEqual(await browser1.emitWithAck('setSongLoop', false), { ok: true });
+  await loopDisabled;
   const completed = until(rejoined, 'playbackState', state => state.position === 100);
-  fullPiano.emit('deviceStatus', { v: 1, id: begin.id, state: 'ended', positionUs: 500_000 });
-  await completed;
+  fullPiano.emit('deviceStatus', { v: 1, id: session.id, state: 'ended', positionUs: durationUs });
+  assert.equal((await completed).state, 'paused');
   assert.ok(!pianoEvents.includes('pianoBatch'));
 
   assert.equal((await fetch(api + 'crud/' + song.id, { method: 'DELETE' })).status, 200);
@@ -262,7 +289,7 @@ test('playlists persist and drive ordered, shuffled and looping playback for sha
   const waitForSong = () => until(observer, 'playbackState',
     state => state.playlist && state.state === 'armed');
   const arm = () => until(piano, 'pianoArm');
-  const end = id => piano.emit('deviceStatus', { v: 1, id, state: 'ended', positionUs: 500_000 });
+  const end = id => piano.emit('deviceStatus', { v: 1, id, state: 'ended', positionUs: 4_500_000 });
   async function startRun(modes) {
     const song = waitForSong();
     const armed = arm();

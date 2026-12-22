@@ -7,17 +7,18 @@ import { PlaylistsComponent } from './playlists.component';
 
 describe('PlaylistsComponent', () => {
   it('creates, plays, edits and deletes a playlist from the browser controls', async () => {
-    const emit = jasmine.createSpy('emit');
+    const playRequested = jasmine.createSpy('playRequested');
     await TestBed.configureTestingModule({
       imports: [PlaylistsComponent],
       providers: [
         provideHttpClient(withXhr()),
         provideHttpClientTesting(),
-        { provide: WebsocketService, useValue: { emit, fromEvent: () => EMPTY } },
+        { provide: WebsocketService, useValue: { fromEvent: () => EMPTY } },
       ],
     }).compileComponents();
 
     const fixture = TestBed.createComponent(PlaylistsComponent);
+    fixture.componentInstance.playRequested.subscribe(playRequested);
     fixture.componentRef.setInput('songs', [
       { id: 1, title: 'One', composer: 'Test', category: 'Test', midiPath: 'one.mid' },
       { id: 2, title: 'Two', composer: 'Test', category: 'Test', midiPath: 'two.mid' },
@@ -68,7 +69,7 @@ describe('PlaylistsComponent', () => {
 
     for (const checkbox of element.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) checkbox.click();
     click('Play playlist');
-    expect(emit).toHaveBeenCalledOnceWith('playPlaylist', { id: 7, shuffle: true, loop: true });
+    expect(playRequested).toHaveBeenCalledOnceWith({ id: 7, shuffle: true, loop: true });
 
     click('Edit playlist');
     await changeName('Late set');

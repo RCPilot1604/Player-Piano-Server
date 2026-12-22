@@ -2,7 +2,7 @@ const { performance } = require('node:perf_hooks');
 const { randomUUID } = require('node:crypto');
 const { crc32 } = require('node:zlib');
 const { tilesFromSchedule } = require('./visualization');
-const { sanitizeNotes } = require('./midi');
+const { sanitizeNotes, viewportPadding } = require('./midi');
 const { packScore, transferScore } = require('./score-transfer');
 
 function profileFrame(device, id, name, fields, expected, ready = false, signal) {
@@ -76,6 +76,7 @@ class Playback {
     this.loadingPath = null;
     this.playlist = null;
     this.playlistStart = null;
+    this.songLoop = false;
     this.nextId = 0;
     this.positionUs = 0;
     this.volume = 50;
@@ -115,12 +116,15 @@ class Playback {
       deviceConnected: this.device !== null,
       freePlayAvailable: this.freePlaySupported && !this.session && !this.preparing?.fullSong,
       error: this.error,
+      songLoop: this.songLoop,
       playlist: playlist ? {
         id: playlist.id, name: playlist.name, shuffle: playlist.shuffle, loop: playlist.loop,
         track: playlist.index + 1, count: playlist.order.length, loading: playlist.loading,
       } : null,
       visualization: {
         revision: this.score?.revision ?? null,
+        timelineId: this.score?.timelineId ?? null,
+        paddingMs: (this.score?.paddingUs ?? 0) / 1000,
         positionMs: positionUs / 1000,
         durationMs: durationUs / 1000,
         startMs: (this.session?.startUs ?? positionUs) / 1000,
@@ -179,6 +183,7 @@ class Playback {
     if (!Number.isSafeInteger(id) || id < 1 || typeof shuffle !== 'boolean' || typeof loop !== 'boolean') {
       throw new Error('Select a playlist and valid playback options');
     }
+    const paddingUs = viewportPadding(options.paddingUs);
     const request = { id, removedSongIds: new Set() };
     this.playlistStart = request;
     let selection;
@@ -196,8 +201,9 @@ class Playback {
     if (!this.device) throw new Error('Piano is disconnected');
     this.cancelPlaylist();
     this.stop();
+    this.songLoop = false;
     if (shuffle) shuffleSongs(order);
-    this.playlist = { id, name: selection.playlist.name, shuffle, loop, order, index: 0 };
+    this.playlist = { id, name: selection.playlist.name, shuffle, loop, order, index: 0, paddingUs };
     await this.playPlaylistSong(this.playlist);
   }
 
@@ -207,7 +213,7 @@ class Playback {
     playlist.autoplay = true;
     this.publish();
     try {
-      await this.load(song.midiPath, playlist);
+      await this.load(song.midiPath, playlist, playlist.paddingUs);
       if (this.playlist !== playlist) return;
       playlist.loading = false;
       if (playlist.autoplay) await this.play();
@@ -254,8 +260,9 @@ class Playback {
     this.publish();
   }
 
-  async load(midiPath, playlist = null) {
+  async load(midiPath, playlist = null, paddingUs) {
     if (typeof midiPath !== 'string') throw new Error('Select a MIDI file');
+    const padding = viewportPadding(paddingUs);
     if (!playlist) {
       this.playlistStart = null;
       if (this.playlist) {
@@ -271,7 +278,7 @@ class Playback {
     }
     let score;
     try {
-      score = await this.library.load(midiPath);
+      score = await this.library.load(midiPath, padding);
     } catch (error) {
       if (request !== this.loadRequest) return;
       this.loadingPath = null;
@@ -280,6 +287,7 @@ class Playback {
     if (request !== this.loadRequest) return;
     this.loadingPath = null;
     this.stop();
+    this.songLoop = false;
     this.score = { ...score };
     if (score.tracks && score.trackEvents) {
       this.score.selectedTracks = score.tracks.filter(track => track.noteCount > 0).map(track => track.index);
@@ -289,7 +297,7 @@ class Playback {
       this.score.selectedTracks = [];
       this.score.tiles = tilesFromSchedule(score.events, score.durationUs);
     }
-    this.score.revision = randomUUID();
+    this.score.timelineId = this.score.revision = randomUUID();
     this.visualizationEpoch++;
     this.positionUs = 0;
     this.publish();
@@ -298,8 +306,8 @@ class Playback {
   applyTracks() {
     const selected = new Set(this.score.selectedTracks);
     const notes = this.score.trackEvents.filter(event => selected.has(event[3]));
-    this.score.events = sanitizeNotes(notes.map(event => event.slice(0, 3)));
-    this.score.tiles = tilesFromSchedule(notes, this.score.durationUs);
+    this.score.events = sanitizeNotes(notes.map(event => event.slice(0, 3)), this.score.contentEndUs);
+    this.score.tiles = tilesFromSchedule(notes, this.score.contentEndUs ?? this.score.durationUs);
   }
 
   selectTracks(indices) {
@@ -339,6 +347,7 @@ class Playback {
     if (this.score?.song.midiPath === song.midiPath) {
       this.stop();
       this.score = null;
+      this.songLoop = false;
       this.positionUs = 0;
       this.publish();
     } else if (index !== -1) {
@@ -349,6 +358,25 @@ class Playback {
   refreshSong(song) {
     if (this.score?.song.id === song.id) {
       this.score.song = song;
+      this.publish();
+    }
+  }
+
+  setSongLoop(enabled) {
+    if (typeof enabled !== 'boolean' || !this.score || this.playlist) {
+      throw new Error('Select a standalone song to set song loop');
+    }
+    this.songLoop = enabled;
+    this.publish();
+  }
+
+  async restartSong(score) {
+    this.positionUs = 0;
+    try {
+      await this.play();
+    } catch (error) {
+      if (this.score !== score) return;
+      this.error = error.message;
       this.publish();
     }
   }
@@ -646,10 +674,18 @@ class Playback {
         positionUs <= this.score.durationUs ? positionUs : this.position();
       this.stop(typeof status.reason === 'string' ? status.reason.slice(0, 100) : 'Piano stopped', faultPosition);
     } else if (state === 'ended') {
+      if (positionUs !== undefined && positionUs !== this.score.durationUs) {
+        this.traceDevice('deviceStatusRejected', traceFields);
+        return;
+      }
       this.traceDevice('deviceStatusAccepted', traceFields);
       this.session = null;
       this.positionUs = this.score.durationUs;
       if (this.advancePlaylist()) return;
+      if (this.songLoop && !this.loadingPath) {
+        void this.restartSong(this.score);
+        return;
+      }
     } else if (state === 'armed' || state === 'playing') {
       if (!Number.isSafeInteger(positionUs) || positionUs < this.positionUs ||
           positionUs > session.throughUs || (session.state === 'playing' && state === 'armed')) {
