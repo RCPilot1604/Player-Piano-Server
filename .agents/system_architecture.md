@@ -20,6 +20,12 @@ The ESP32 advertises acoustic calibration during registration. The server adds a
 
 See the [verification document](verification.md) for setup, the wire contract, the tested repository revisions, and the bench procedure.
 
+## Playlists
+
+The library stores playlists as a name and an ordered list of distinct song IDs in `db.json`. The browser lists and creates playlists at `/api/playlists`. It reads, edits, and deletes individual playlists at `/api/playlists/:id` with GET, PATCH, and DELETE. Deleting a song also removes its references from saved playlists in the same write. The server emits `playlistsChanged` to refresh connected browsers after a write.
+
+The browser sends `playPlaylist {id, shuffle, loop}` to start the shared queue. Each song uses the existing playback protocol. The server advances when the piano reports natural completion. Shuffle plays each song once per pass and reshuffles between loop passes. Loop restarts the playlist after its last song. The optional `playbackState.playlist` identifies the current playlist, playback modes, and progress through the order. Changes to a saved playlist apply the next time it is started. Deleting a playlist clears its queue while a song already playing can finish. Selecting a standalone song exits playlist playback.
+
 ## Free play
 
 On an idle device that advertises free play, the piano-roll keyboard sends `freePlayKey {note, pressed}` on pointer press and release. The server uses the global volume for each strike and tracks which browsers hold each key. It releases a key after its last holder lets go or disconnects, and clears all held keys on mute or when song playback starts. Release held keys before starting calibration. Calibration runs and test strikes reject new free-play presses.

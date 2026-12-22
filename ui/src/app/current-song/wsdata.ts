@@ -11,5 +11,6 @@ export interface PlaybackState {
   deviceConnected: boolean;
   freePlayAvailable?: boolean;
   error: string | null;
+  playlist?: { id: number; name: string; shuffle: boolean; loop: boolean; track: number; count: number; loading: boolean } | null;
   visualization?: VisualizationState;
 }

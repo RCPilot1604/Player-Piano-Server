@@ -36,6 +36,7 @@ describe('SongListComponent', () => {
     fixture.detectChanges();
     TestBed.inject(HttpTestingController).expectOne(req => req.url.endsWith('/api/crud')).flush([]);
     TestBed.inject(HttpTestingController).expectOne(req => req.url.endsWith('/api/categories')).flush([]);
+    TestBed.inject(HttpTestingController).expectOne(req => req.url.endsWith('/api/playlists')).flush([]);
   });
 
   it('should create', () => {

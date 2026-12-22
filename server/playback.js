@@ -74,6 +74,8 @@ class Playback {
     this.preparing = null;
     this.loadRequest = 0;
     this.loadingPath = null;
+    this.playlist = null;
+    this.playlistStart = null;
     this.nextId = 0;
     this.positionUs = 0;
     this.volume = 50;
@@ -101,16 +103,22 @@ class Playback {
   snapshot() {
     const durationUs = this.score?.durationUs ?? 0;
     const positionUs = this.position();
+    const playlist = this.playlist;
     return {
       song: this.score?.song ?? null,
       tracks: this.score?.tracks ?? [],
       selectedTracks: this.score?.selectedTracks ?? [],
-      state: this.session?.state ?? (this.preparing?.fullSong ? 'buffering' : 'paused'),
+      state: this.session?.state ?? (this.preparing?.fullSong || (playlist?.loading && playlist.autoplay)
+        ? 'buffering' : 'paused'),
       position: durationUs ? positionUs / durationUs * 100 : 0,
       volume: this.volume,
       deviceConnected: this.device !== null,
       freePlayAvailable: this.freePlaySupported && !this.session && !this.preparing?.fullSong,
       error: this.error,
+      playlist: playlist ? {
+        id: playlist.id, name: playlist.name, shuffle: playlist.shuffle, loop: playlist.loop,
+        track: playlist.index + 1, count: playlist.order.length, loading: playlist.loading,
+      } : null,
       visualization: {
         revision: this.score?.revision ?? null,
         positionMs: positionUs / 1000,
@@ -141,6 +149,7 @@ class Playback {
   detach(socket) {
     if (this.device !== socket) return;
     if (!this.preparing || this.preparing.fullSong) this.stop('Piano disconnected');
+    if (this.playlist?.loading) this.playlist.autoplay = false;
     this.device = null;
     this.freePlaySupported = false;
     this.fullSongSupported = false;
@@ -165,8 +174,95 @@ class Playback {
     });
   }
 
-  async load(midiPath) {
+  async startPlaylist(options) {
+    const { id, shuffle = false, loop = false } = options ?? {};
+    if (!Number.isSafeInteger(id) || id < 1 || typeof shuffle !== 'boolean' || typeof loop !== 'boolean') {
+      throw new Error('Select a playlist and valid playback options');
+    }
+    const request = { id, removedSongIds: new Set() };
+    this.playlistStart = request;
+    let selection;
+    try {
+      selection = await this.library.loadPlaylist(id);
+    } catch (error) {
+      if (this.playlistStart !== request) return;
+      this.playlistStart = null;
+      throw error;
+    }
+    if (this.playlistStart !== request) return;
+    this.playlistStart = null;
+    const order = selection.songs.filter(song => !request.removedSongIds.has(song.id));
+    if (!order.length) throw new Error('Add songs to the playlist before playing it');
+    if (!this.device) throw new Error('Piano is disconnected');
+    this.cancelPlaylist();
+    this.stop();
+    if (shuffle) shuffleSongs(order);
+    this.playlist = { id, name: selection.playlist.name, shuffle, loop, order, index: 0 };
+    await this.playPlaylistSong(this.playlist);
+  }
+
+  async playPlaylistSong(playlist) {
+    const song = playlist.order[playlist.index];
+    playlist.loading = true;
+    playlist.autoplay = true;
+    this.publish();
+    try {
+      await this.load(song.midiPath, playlist);
+      if (this.playlist !== playlist) return;
+      playlist.loading = false;
+      if (playlist.autoplay) await this.play();
+      else this.publish();
+    } catch (error) {
+      if (this.playlist !== playlist) return;
+      this.cancelPlaylist();
+      this.error = `Unable to play "${song.title}": ${error.message}`;
+      this.publish();
+      throw new Error(this.error, { cause: error });
+    }
+  }
+
+  advancePlaylist() {
+    const playlist = this.playlist;
+    if (!playlist) return false;
+    const last = playlist.order[playlist.index];
+    playlist.index++;
+    if (playlist.index === playlist.order.length) {
+      if (!playlist.loop) {
+        this.playlist = null;
+        return false;
+      }
+      playlist.index = 0;
+      if (playlist.shuffle) shuffleSongs(playlist.order, last.id);
+    }
+    // The transition publishes failures to the shared player.
+    void this.playPlaylistSong(playlist).catch(() => {});
+    return true;
+  }
+
+  cancelPlaylist() {
+    if (this.playlist?.loading) {
+      ++this.loadRequest;
+      this.loadingPath = null;
+    }
+    this.playlist = null;
+  }
+
+  removePlaylist(id) {
+    if (this.playlistStart?.id === id) this.playlistStart = null;
+    if (this.playlist?.id !== id) return;
+    this.cancelPlaylist();
+    this.publish();
+  }
+
+  async load(midiPath, playlist = null) {
     if (typeof midiPath !== 'string') throw new Error('Select a MIDI file');
+    if (!playlist) {
+      this.playlistStart = null;
+      if (this.playlist) {
+        this.cancelPlaylist();
+        this.publish();
+      }
+    }
     const request = ++this.loadRequest;
     this.loadingPath = midiPath;
     if (this.preparing?.fullSong) {
@@ -207,6 +303,7 @@ class Playback {
   }
 
   selectTracks(indices) {
+    if (this.playlist?.loading) return;
     if (!this.score) throw new Error('Select a song first');
     const available = new Set(this.score.tracks.filter(track => track.noteCount > 0).map(track => track.index));
     if (!Array.isArray(indices) || !indices.length ||
@@ -226,6 +323,15 @@ class Playback {
   }
 
   unloadSong(song) {
+    this.playlistStart?.removedSongIds.add(song.id);
+    const playlist = this.playlist;
+    const index = playlist?.order.findIndex(entry => entry.id === song.id) ?? -1;
+    if (index === playlist?.index) {
+      this.cancelPlaylist();
+    } else if (index !== -1) {
+      playlist.order.splice(index, 1);
+      if (index < playlist.index) playlist.index--;
+    }
     if (this.loadingPath === song.midiPath) {
       ++this.loadRequest;
       this.loadingPath = null;
@@ -234,6 +340,8 @@ class Playback {
       this.stop();
       this.score = null;
       this.positionUs = 0;
+      this.publish();
+    } else if (index !== -1) {
       this.publish();
     }
   }
@@ -246,7 +354,7 @@ class Playback {
   }
 
   play(clientPlayEpochUs) {
-    if (this.session || this.preparing) return;
+    if (this.session || this.preparing || this.playlist?.loading) return;
     if (!this.score) throw new Error('Select a song first');
     if (!this.device) throw new Error('Piano is disconnected');
     const calibration = this.acousticCalibration;
@@ -391,13 +499,15 @@ class Playback {
   }
 
   pause() {
+    this.playlistStart = null;
+    if (this.playlist?.loading) this.playlist.autoplay = false;
     this.stop();
     this.publish();
   }
 
   async seek(value) {
     const percent = percentage(value);
-    if (!this.score) return;
+    if (!this.score || this.playlist?.loading) return;
     const wasPlaying = this.session !== null || this.preparing?.fullSong;
     this.stop();
     this.positionUs = Math.floor(this.score.durationUs * percent / 100);
@@ -539,6 +649,7 @@ class Playback {
       this.traceDevice('deviceStatusAccepted', traceFields);
       this.session = null;
       this.positionUs = this.score.durationUs;
+      if (this.advancePlaylist()) return;
     } else if (state === 'armed' || state === 'playing') {
       if (!Number.isSafeInteger(positionUs) || positionUs < this.positionUs ||
           positionUs > session.throughUs || (session.state === 'playing' && state === 'armed')) {
@@ -593,6 +704,17 @@ class Playback {
         if (previous !== session.throughUs) this.publish();
       }
     }
+  }
+}
+
+function shuffleSongs(songs, previousId) {
+  for (let index = songs.length - 1; index > 0; index--) {
+    const other = Math.floor(Math.random() * (index + 1));
+    [songs[index], songs[other]] = [songs[other], songs[index]];
+  }
+  if (songs.length > 1 && songs[0].id === previousId) {
+    const other = 1 + Math.floor(Math.random() * (songs.length - 1));
+    [songs[0], songs[other]] = [songs[other], songs[0]];
   }
 }
 

@@ -1,0 +1,89 @@
+<details>
+  <summary>Playlists</summary>
+  <div class="playlist-content">
+    @if (loadError) {
+      <p class="error" role="alert">{{ loadError }}</p>
+      <button type="button" (click)="retry()">Retry</button>
+    }
+    @if (editor; as draft) {
+      <form (ngSubmit)="save()">
+        <fieldset class="editor" [disabled]="saving">
+          <legend>{{ draft.id === undefined ? 'New playlist' : 'Edit playlist' }}</legend>
+          <label for="playlist-name">Name</label>
+          <input id="playlist-name" name="name" [(ngModel)]="draft.name" required maxlength="200">
+
+          <label for="playlist-add-song">Library song</label>
+          <div class="song-picker">
+            <select id="playlist-add-song" #songToAdd>
+              <option value="">Choose a song</option>
+              @for (song of songs(); track song.id) {
+                <option [value]="song.id" [disabled]="draft.songIds.includes(song.id)">
+                  {{ song.title }} · {{ song.composer }}
+                </option>
+              }
+            </select>
+            <button type="button" (click)="addSong(songToAdd)">Add</button>
+          </div>
+
+          @if (draft.songIds.length) {
+            <ol class="playlist-songs">
+              @for (id of draft.songIds; track id; let i = $index) {
+                @let title = songsById().get(id)?.title ?? 'Unavailable song';
+                <li>
+                  <span>{{ title }}</span>
+                  <div class="actions reorder">
+                    <button type="button" [disabled]="i === 0" (click)="moveSong(i, -1)"
+                      [attr.aria-label]="'Move ' + title + ' up'">↑</button>
+                    <button type="button" [disabled]="i === draft.songIds.length - 1" (click)="moveSong(i, 1)"
+                      [attr.aria-label]="'Move ' + title + ' down'">↓</button>
+                    <button type="button" (click)="draft.songIds.splice(i, 1)"
+                      [attr.aria-label]="'Remove ' + title">Remove</button>
+                  </div>
+                </li>
+              }
+            </ol>
+          }
+
+          <div class="actions">
+            <button type="button" (click)="cancel()">Cancel</button>
+            <button class="primary" type="submit">Save playlist</button>
+          </div>
+        </fieldset>
+      </form>
+    } @else {
+      @if (playlists.length) {
+        <label for="playlist-selection">Saved playlist</label>
+        <select id="playlist-selection" [ngModel]="selectedId ?? ''" [disabled]="saving"
+          (ngModelChange)="select($event)">
+          <option value="">Choose a playlist</option>
+          @for (playlist of playlists; track playlist.id) {
+            <option [value]="playlist.id">{{ playlist.name }}</option>
+          }
+        </select>
+      }
+      @if (selectedPlaylist; as playlist) {
+        @if (playlist.songIds.length) {
+          <ol class="playlist-songs">
+            @for (id of playlist.songIds; track id) {
+              <li>{{ songsById().get(id)?.title ?? 'Unavailable song' }}</li>
+            }
+          </ol>
+        } @else {
+          <p class="empty">This playlist is empty.</p>
+        }
+        <div class="actions playback-options">
+          <label><input type="checkbox" [(ngModel)]="shuffle"> Shuffle</label>
+          <label><input type="checkbox" [(ngModel)]="loop"> Loop</label>
+        </div>
+        <div class="actions">
+          <button class="primary" type="button" (click)="play(playlist)"
+            [disabled]="saving || !playlist.songIds.length || !deviceConnected()">Play playlist</button>
+          <button type="button" (click)="edit(playlist)" [disabled]="saving">Edit playlist</button>
+          <button type="button" (click)="remove(playlist)" [disabled]="saving">Delete playlist</button>
+        </div>
+      }
+      <button type="button" (click)="edit()" [disabled]="saving">New playlist</button>
+    }
+    @if (error) { <p class="error" role="alert">{{ error }}</p> }
+  </div>
+</details>

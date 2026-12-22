@@ -15,9 +15,10 @@ import { PlaybackState } from '../current-song/wsdata';
 import { PianoRollComponent } from '../piano-roll/piano-roll.component';
 import { serverUrl } from '../server-url';
 import { EditSongDialogComponent } from '../edit-song-dialog/edit-song-dialog.component';
+import { PlaylistsComponent } from '../playlists/playlists.component';
 @Component({
   selector: 'app-song-list',
-  imports: [CurrentSongComponent, SongComponent, PianoRollComponent, NgForOf, NgIf, FormsModule],
+  imports: [CurrentSongComponent, SongComponent, PianoRollComponent, PlaylistsComponent, NgForOf, NgIf, FormsModule],
   templateUrl: './song-list.component.html',
   changeDetection: ChangeDetectionStrategy.Default,
   styleUrl: './song-list.component.css'

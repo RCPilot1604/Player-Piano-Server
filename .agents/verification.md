@@ -17,6 +17,12 @@ For a local UI check, use a disposable `PIANO_DB` and `PIANO_MIDI_DIR`, add a ca
 
 On `codex/songs-crud-update`, `npm --prefix server test` passed all 39 tests on Node.js 22.15.0. The MAESTRO integration test covers metadata edits, category validation, attribution, playback state, and persistence of edits and deletes across restarts. It also checks that deletion retains the catalog MIDI file. On Node.js 24.24.0, the Angular CLI commands `ng test --no-watch --no-progress --browsers=ChromeHeadless` and `ng build --configuration production --source-map=false` passed. All 14 UI tests passed and the build reported the existing initial-bundle budget warning.
 
+## Playlist management and playback
+
+On `codex/songs-crud-update`, `npm --prefix server test` passed all 41 tests on Node.js 22.15.0. The HTTP and Socket.IO integration test uses a disposable library and simulated piano in streaming and full-song modes. It checks playlist creation, reads, edits and deletes, persistence across restarts, removal of deleted songs, sequential playback, shuffle, loop, and the state seen by a newly connected browser. A playback test pauses the queue while its next MIDI file is loading.
+
+On Node.js 24.24.0, `ng test --no-watch --no-progress --browsers=ChromeHeadless` passed all 15 tests, including the playlist editor, song reordering, shuffle and loop controls, and delete confirmation. `ng build --configuration production --source-map=false` passed with the existing initial-bundle budget warning. Use a disposable library with at least two MIDI files to check playlists locally. In the Song library, open **Playlists**, create a playlist, add and reorder the songs, then try it with **Shuffle** and **Loop**. The player shows the current position in the playlist.
+
 ## Reproduce the build
 
 Use Node.js 22. From the server repository, run `npm --prefix server ci` and `npm --prefix ui ci`. The new backend has its own lockfile under `server/` so older tracked dependencies at the repository root are independent of the application.

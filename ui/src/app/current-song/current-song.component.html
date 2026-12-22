@@ -1,6 +1,6 @@
 <div class="track-heading">
   <div>
-    <h2>{{ playback?.song?.title ?? 'Choose a song' }}</h2>
+    <h2>{{ playback?.song?.title ?? (playback?.playlist?.loading ? 'Loading song…' : 'Choose a song') }}</h2>
     <p *ngIf="playback?.song as song; else chooseSong">
       {{ song.composer }}
       @if (song.catalog; as catalog) {
@@ -8,6 +8,14 @@
         · <a [href]="catalog.licenseUrl">{{ catalog.license }}</a>
       }
     </p>
+    @if (playback?.playlist; as playlist) {
+      <p class="playlist-position">
+        {{ playlist.name }} · {{ playlist.track }} of {{ playlist.count }}
+        @if (playlist.shuffle) { · Shuffle }
+        @if (playlist.loop) { · Loop }
+        @if (playlist.loading) { · Loading }
+      </p>
+    }
     <ng-template #chooseSong><p>Select a track from the <a href="#library-heading">song library</a>.</p></ng-template>
   </div>
   <div class="track-actions" *ngIf="playback">
@@ -17,7 +25,7 @@
     <a class="library-jump" *ngIf="playback.song" href="#library-heading">Song library</a>
   </div>
 </div>
-@if (playback && playableTracks().length > 1) {
+@if (playback && !playback.playlist?.loading && playableTracks().length > 1) {
   <fieldset class="track-picker">
     <legend>Play MIDI tracks</legend>
     <p>Changing tracks stops playback and returns to the start.</p>
@@ -34,17 +42,20 @@
     </div>
   </fieldset>
 }
-<div class="transport" *ngIf="playback as player" [class.volume-only]="!player.song">
-  <ng-container *ngIf="player.song">
-    <button class="primary transport-play" type="button" (click)="togglePlayPause()" [disabled]="!player.deviceConnected">
+<div class="transport" *ngIf="playback as player" [class.volume-only]="!player.song && !player.playlist">
+  @if (player.song || player.playlist) {
+    <button class="primary transport-play" type="button" (click)="togglePlayPause()"
+      [disabled]="!player.deviceConnected || (player.playlist?.loading && player.state === 'paused')">
       {{ player.state === 'paused' ? 'Play' : 'Pause' }}
     </button>
+  }
+  @if (player.song) {
     <label class="position">
       Position
       <input #position type="range" min="0" max="100" step="any" [value]="player.visualization ? 0 : player.position"
-        (change)="seekTo(position.value)">
+        [disabled]="player.playlist?.loading === true" (change)="seekTo(position.value)">
     </label>
-  </ng-container>
+  }
   <label class="volume">
     Volume
     <input #volume type="range" min="0" max="100" [value]="player.volume"
